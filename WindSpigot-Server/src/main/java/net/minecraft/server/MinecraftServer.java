@@ -187,6 +187,7 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		Runtime.getRuntime().addShutdownHook(new org.bukkit.craftbukkit.util.ServerShutdownThread(this));
 
 		this.serverThread = primaryThread = new Thread(this, "Server thread"); // Moved from main
+		this.serverThread.setPriority(Thread.MAX_PRIORITY); // WindSpigot - the tick thread wins over workers, network and JIT threads
 	}
 
 	public abstract PropertyManager getPropertyManager();

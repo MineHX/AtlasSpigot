@@ -304,6 +304,15 @@ public class WindSpigotConfig {
 
     public static boolean debugTickPhases;
 
+    // WindSpigot - threads (including the main thread) in the shared worker pool
+    // used by the parallel tick phases. 0 = one per available core.
+    public static int workerThreads;
+
+    private static void workerThreads() {
+        int n = getInt("settings.worker-threads", 0);
+        workerThreads = n > 0 ? n : Runtime.getRuntime().availableProcessors();
+    }
+
     private static void debugTickPhases() {
         debugTickPhases = getBoolean("settings.debug-tick-phases", false);
     }

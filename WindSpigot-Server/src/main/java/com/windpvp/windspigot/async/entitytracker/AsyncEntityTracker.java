@@ -2,6 +2,7 @@ package com.windpvp.windspigot.async.entitytracker;
 
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.windpvp.windspigot.async.AsyncUtil;
+import com.windpvp.windspigot.async.WorkerPool;
 import com.windpvp.windspigot.config.WindSpigotConfig;
 
 import java.util.concurrent.ExecutorService;
@@ -21,33 +22,10 @@ public class AsyncEntityTracker extends EntityTracker {
 	}
 	
 	@Override
-	public void updatePlayers() {	
-		int offset = 0;
-		
-		for (int i = 1; i <= WindSpigotConfig.trackingThreads; i++) {
-			final int finalOffset = offset++;
-			
-			AsyncUtil.run(() -> {
-				try {
-					for (int index = finalOffset; index < c.size(); index += WindSpigotConfig.trackingThreads) {
-						try {
-	                    	((IndexedLinkedHashSet<EntityTrackerEntry>) c).get(index).update(finalOffset);
-						} catch (Throwable t) {
-							t.printStackTrace();
-						}
-					}
-				} finally {
-					worldServer.ticker.getLatch().decrement();
-				}
-			}, trackingThreadExecutor);
-			
-		}
-		try {
-            worldServer.ticker.getLatch().waitTillZero();
-        } catch (InterruptedException e) {
-            e.printStackTrace();
-        }
-	    worldServer.ticker.getLatch().reset();
+	public void updatePlayers() {
+		// WindSpigot - shared worker pool, main thread helps, chunks claimed dynamically
+		final IndexedLinkedHashSet<EntityTrackerEntry> entries = (IndexedLinkedHashSet<EntityTrackerEntry>) c;
+		WorkerPool.get().run(entries.size(), 8, index -> entries.get(index).update(0));
 		for (EntityPlayer player : MinecraftServer.getServer().getPlayerList().players) {
 			player.playerConnection.sendQueuedPackets();
 		}

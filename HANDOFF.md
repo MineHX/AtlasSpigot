@@ -73,3 +73,39 @@ Read this first if you are picking this work up from another agent.
 ## Work log
 
 (Newest last. Each entry: what changed, files, measured result.)
+
+### Phase 1: bug fixes (commit 43f5d8d)
+- `EntityLiving` knockback: zero-axis divide gave NaN motion when attacker and victim share X or Z (everyone at one spawn point); motion is now clamped finite.
+- `PlayerList.disconnect`: each step is wrapped so one failure can't leave a ghost player in the list.
+- `Entity` ids: AtomicInteger. `CraftServer.isPrimaryThread`: dead parallel-world name check removed.
+- `NetworkManager.setupCompression`: looked up "decompress" as the compressor (ClassCastException on a second call).
+
+### Phase 3 (network part): the main bottleneck (commits 43f5d8d, 34041de, and the next)
+Profile of stock under 300 fighting players: about 85% of main-thread samples were in `NetworkManager.handle`. Every packet sent off the event loop cost one event-loop task, one writeAndFlush syscall and often a selector wakeup: tens of thousands per tick. After that, Netty used 2.7 of 4 cores building I/O vectors from thousands of tiny buffers.
+- Off-loop play packets go into a per-connection MPSC queue (`NetworkManager.outbound`); tracker packets use the same queue (`queueBatched`). The old FalchusSpigot per-tracker-thread queues are bypassed.
+- One flush per tick, after the tick (`MinecraftServer.flushOutboundPackets`), grouped as one task per event loop (`NetworkManager.drainGroup`). Outside a tick, sends flush immediately.
+- `drainOutboundBatched`: writes id, data, compression frame and length prefix for every queued packet into ONE buffer, written below the prepender (encryption still applies). Packets with listeners go through the pipeline, in order. Config: `settings.batch-packet-encoding` (default true). **Turn it off if a plugin intercepts packets in the Netty pipeline (ProtocolLib, packetevents, so GrimAC):** those plugins won't see batched packets. The anticheat port (phase 7) must account for this.
+- A packet instance sent to many players is encoded once per event loop per flush (identity cache in `drainGroup`). This assumes packets are not mutated after being sent, which holds in vanilla.
+- Network wakeups run on `PacketFlusher` (a thread): each `execute()` on a sleeping event loop cost the main thread about 2 ms on a saturated 4-core box.
+- No `channel.flush()` per connection per tick (`NetworkManager.tick`); the protocol state is cached in a field.
+- Netty worker count follows spigot.yml `netty-threads` (it was all logical cores, 16 here).
+
+### Phase 2: measurement
+- `settings.debug-tick-phases: true` logs avg/max per tick phase every 200 ticks: tasks, world, entities, tracker, flush, wake, connections, players, other (`com.windpvp.windspigot.TickPhases`).
+- Scenario scripts (scratchpad, see "Test server") pin the server to cores 0-3 and the bots to the other cores.
+
+### Phase 3 (threads)
+- `com.windpvp.windspigot.async.WorkerPool`: one shared pool, `settings.worker-threads` (0 = cores) threads including the caller. Work is claimed in chunks from a counter; the caller helps; workers spin 0.2 ms before parking. The entity tracker uses it (it replaced the cached thread pool and the fixed round-robin split). Phase 4 regions should use the same pool.
+- Main thread priority MAX. Windows honors this. **Linux ignores Java priorities unless run with `-XX:ThreadPriorityPolicy=1` as root**; otherwise renice the server thread, or give the JVM dedicated cores.
+
+Results, 300 bots fighting, server pinned to 4 cores, last 10 s per spark:
+
+| build | median | p95 | max | TPS | kills |
+|---|---|---|---|---|---|
+| stock / phase 1 | 12.9 ms | 1386 ms | 17.1 s | 2–4 | 0 (positions too stale to hit) |
+| batched queue | 39 ms | 625 ms | 1012 ms | 18 | 0 |
+| + batched encoding | 18.8 ms | 32 ms | 44.6 ms | 20 | 1011 |
+| + one flush per tick, wake on flusher | 5.8 ms | 12.6 ms | 21.4 ms | 20 | 1067 |
+| + worker pool, main thread priority | **4.9 ms** | **10.2 ms** | **12.5 ms** | 20 | 1051 |
+
+Last-build phase averages per tick: entities 2.7 ms, tracker 1.6 ms, wake 0.8 ms, everything else under 0.2 ms. Packets are handled between ticks (PandaSpigot's tick loop runs tasks while it waits), so they don't count in MSPT.
