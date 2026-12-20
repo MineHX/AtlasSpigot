@@ -100,6 +100,24 @@ public class PacketCompressor extends MessageToByteEncoder<ByteBuf> {
 	}
 	// Paper end
 
+	// WindSpigot start - batched encoding
+	/** Writes {@code in} (packet id + data) in compressed-frame form into a new buffer. */
+	public ByteBuf compressFrame(ChannelHandlerContext ctx, ByteBuf in) throws Exception {
+		ByteBuf out = this.allocateBuffer(ctx, in, true);
+		try {
+			this.encode(ctx, in, out);
+		} catch (Exception e) {
+			out.release();
+			throw e;
+		}
+		return out;
+	}
+
+	public int getThreshold() {
+		return this.threshold;
+	}
+	// WindSpigot end
+
 	public void a(int var1) {
 		// Nacho start - OBFHELPER
 		this.setThreshold(var1);

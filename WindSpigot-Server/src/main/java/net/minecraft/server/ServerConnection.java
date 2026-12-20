@@ -82,7 +82,8 @@ public class ServerConnection {
 	public void a(InetAddress ip, int port) throws IOException {
 		synchronized (this.getListeningChannels()) {
 			Class<? extends ServerChannel> channel = null;
-			final int workerThreadCount = Runtime.getRuntime().availableProcessors();
+			// WindSpigot - honor spigot.yml netty-threads (each extra loop is another wakeup per flush)
+			final int workerThreadCount = Integer.getInteger("io.netty.eventLoopThreads", Runtime.getRuntime().availableProcessors());
 
 			LOGGER.info("Finding best event group type using fall-through");
 			if (eventGroupType == EventGroupType.EPOLL) {

@@ -55,7 +55,7 @@ public abstract class Entity implements ICommandListener {
 	// CraftBukkit end
 
 	private static final AxisAlignedBB a = new AxisAlignedBB(0.0D, 0.0D, 0.0D, 0.0D, 0.0D, 0.0D);
-	private static int entityCount = 1;
+	private static final java.util.concurrent.atomic.AtomicInteger entityCount = new java.util.concurrent.atomic.AtomicInteger(1); // WindSpigot - entities are created off the main thread too
 	private int id;
 	public double j;
 	public boolean k;
@@ -206,7 +206,7 @@ public abstract class Entity implements ICommandListener {
 	}
 
 	public Entity(World world) {
-		this.id = Entity.entityCount++;
+		this.id = Entity.entityCount.getAndIncrement();
 		this.j = 1.0D;
 		this.boundingBox = Entity.a;
 		this.width = 0.6F;

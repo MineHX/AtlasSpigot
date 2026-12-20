@@ -181,6 +181,203 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 	}
 	
 	// sendPacket
+	// WindSpigot start - outbound packet batching
+	//
+	// Sending a packet from a non-network thread used to cost one event-loop
+	// task, one writeAndFlush (a socket write syscall) and often a selector
+	// wakeup, per packet. With 300 fighting players that is tens of thousands of
+	// tasks per tick and was ~85% of the main thread's time. Play packets sent
+	// off the event loop now go into this queue; one task per connection writes
+	// everything queued and flushes once. During a server tick the queue is only
+	// flushed at fixed points (see MinecraftServer#flushOutboundPackets), outside
+	// a tick it is flushed right away.
+	private final Queue<QueuedPacket> outbound = io.netty.util.internal.PlatformDependent.newMpscQueue();
+	private final java.util.concurrent.atomic.AtomicBoolean flushScheduled = new java.util.concurrent.atomic.AtomicBoolean();
+	private final Runnable drainOutboundTask = this::drainOutbound;
+
+	/** True while the main thread is inside a tick: queued packets wait for a flush point. */
+	public static volatile boolean batchingOutbound = false;
+
+	private boolean queueOutbound(Packet<?> packet, GenericFutureListener<? extends Future<? super Void>>[] listeners) {
+		Channel ch = this.channel;
+		if (ch == null || ch.eventLoop().inEventLoop() || ch.attr(ATTRIBUTE_PROTOCOL).get() != EnumProtocol.PLAY
+				|| EnumProtocol.getProtocolForPacket(packet) != EnumProtocol.PLAY) {
+			return false;
+		}
+		this.outbound.add(new QueuedPacket(packet, listeners));
+		if (!batchingOutbound) {
+			this.flushOutbound();
+		}
+		return true;
+	}
+
+	/**
+	 * Queues a play packet from any thread (the entity tracker threads use this),
+	 * to be sent at the next flush point.
+	 */
+	public void queueBatched(Packet<?> packet) {
+		Channel ch = this.channel;
+		if (ch == null || !this.isConnected()) {
+			return;
+		}
+		if (ch.attr(ATTRIBUTE_PROTOCOL).get() != EnumProtocol.PLAY) {
+			this.handle(packet);
+			return;
+		}
+		this.outbound.add(new QueuedPacket(packet, (GenericFutureListener<? extends Future<? super Void>>[]) null));
+		if (!batchingOutbound) {
+			this.flushOutbound();
+		}
+	}
+
+	/**
+	 * Claims this connection's pending flush for a caller that will run
+	 * {@link #drainOutboundOnEventLoop()} on its event loop. False if there is
+	 * nothing to send or a flush is already scheduled.
+	 */
+	public boolean claimFlush() {
+		return this.channel != null && !this.outbound.isEmpty() && this.flushScheduled.compareAndSet(false, true);
+	}
+
+	/** Must run on this connection's event loop after a successful {@link #claimFlush()}. */
+	public void drainOutboundOnEventLoop() {
+		this.drainOutbound();
+	}
+
+	/** Schedules one network-thread task that writes all queued packets and flushes once. */
+	public void flushOutbound() {
+		if (!this.outbound.isEmpty() && this.flushScheduled.compareAndSet(false, true)) {
+			Channel ch = this.channel;
+			if (ch == null) {
+				this.flushScheduled.set(false);
+				return;
+			}
+			ch.eventLoop().execute(this.drainOutboundTask);
+		}
+	}
+
+	private void drainOutbound() {
+		this.flushScheduled.set(false);
+		Channel ch = this.channel;
+		if (!ch.isActive()) {
+			this.outbound.clear();
+			return;
+		}
+		if (WindSpigotConfig.batchPacketEncoding) {
+			this.drainOutboundBatched(ch);
+			return;
+		}
+		QueuedPacket queued;
+		boolean wrote = false;
+		while ((queued = this.outbound.poll()) != null) {
+			if (queued.b == null || queued.b.length == 0) {
+				ch.write(queued.a, ch.voidPromise());
+			} else {
+				ChannelFuture future = ch.write(queued.a);
+				future.addListeners(queued.b);
+				future.addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
+			}
+			wrote = true;
+		}
+		if (wrote) {
+			ch.flush();
+		}
+	}
+	/**
+	 * Encodes every queued packet (id, data, compression, length prefix) into
+	 * one buffer and writes it below the prepender, so the socket gets one large
+	 * buffer instead of two or three tiny ones per packet. Encryption, if any,
+	 * still applies. Packets that carry listeners go through the normal
+	 * pipeline, in order.
+	 */
+	private void drainOutboundBatched(Channel ch) {
+		io.netty.channel.ChannelPipeline pipeline = ch.pipeline();
+		ChannelHandlerContext below = pipeline.context("prepender");
+		ChannelHandlerContext compressCtx = pipeline.context("compress");
+		PacketCompressor compressor = compressCtx == null ? null : (PacketCompressor) compressCtx.handler();
+		EnumProtocol protocol = ch.attr(ATTRIBUTE_PROTOCOL).get();
+		if (below == null || protocol != EnumProtocol.PLAY) {
+			QueuedPacket queued;
+			while ((queued = this.outbound.poll()) != null) {
+				ChannelFuture future = ch.write(queued.a);
+				if (queued.b != null && queued.b.length > 0) {
+					future.addListeners(queued.b);
+				}
+				future.addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
+			}
+			ch.flush();
+			return;
+		}
+
+		io.netty.buffer.ByteBufAllocator alloc = ch.alloc();
+		io.netty.buffer.ByteBuf batch = null;
+		io.netty.buffer.ByteBuf body = alloc.directBuffer(256);
+		PacketDataSerializer serializer = new PacketDataSerializer(body);
+		boolean wrote = false;
+		try {
+			QueuedPacket queued;
+			while ((queued = this.outbound.poll()) != null) {
+				if (queued.b != null && queued.b.length > 0) {
+					// keep order: send what is batched so far, then this packet normally
+					if (batch != null) {
+						below.write(batch, ch.voidPromise());
+						batch = null;
+					}
+					ChannelFuture future = ch.write(queued.a);
+					future.addListeners(queued.b);
+					future.addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
+					wrote = true;
+					continue;
+				}
+				Packet<?> packet = queued.a;
+				Integer id = protocol.a(EnumProtocolDirection.CLIENTBOUND, packet);
+				if (id == null) {
+					continue;
+				}
+				body.clear();
+				try {
+					serializer.b(id);
+					packet.b(serializer);
+				} catch (Throwable t) {
+					LOGGER.warn("Could not encode {}", packet.getClass().getSimpleName(), t);
+					continue;
+				}
+				if (batch == null) {
+					batch = alloc.directBuffer(Math.max(4096, body.readableBytes() + 8));
+				}
+				if (compressor != null) {
+					io.netty.buffer.ByteBuf framed;
+					try {
+						framed = compressor.compressFrame(compressCtx, body);
+					} catch (Exception e) {
+						LOGGER.warn("Could not compress {}", packet.getClass().getSimpleName(), e);
+						continue;
+					}
+					PacketPrepender.writeVarInt(batch, framed.readableBytes());
+					batch.writeBytes(framed);
+					framed.release();
+				} else {
+					PacketPrepender.writeVarInt(batch, body.readableBytes());
+					batch.writeBytes(body);
+				}
+				wrote = true;
+			}
+			if (batch != null) {
+				below.write(batch, ch.voidPromise());
+				batch = null;
+			}
+		} finally {
+			body.release();
+			if (batch != null) {
+				batch.release();
+			}
+		}
+		if (wrote) {
+			ch.flush();
+		}
+	}
+	// WindSpigot end
+
 	public void handle(Packet packet) {
 		if (this.isConnected()) {
 			this.sendPacketQueue();
@@ -191,6 +388,9 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 				return;
 			}
 	        // FalchusSpigot end
+			if (this.queueOutbound(packet, null)) {
+				return; // WindSpigot - outbound packet batching
+			}
 			this.dispatchPacket(packet, null);
 		} else {
 			// FalchusSpigot - remove unnecessary locks for packets (the packet queue is already thread safe)
@@ -204,7 +404,11 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			GenericFutureListener<? extends Future<? super Void>>... listeners) {
 		if (this.isConnected()) {
 			this.sendPacketQueue();
-			this.dispatchPacket(packet, ArrayUtils.insert(0, listeners, listener));
+			GenericFutureListener<? extends Future<? super Void>>[] all = ArrayUtils.insert(0, listeners, listener);
+			if (this.queueOutbound(packet, all)) {
+				return; // WindSpigot - outbound packet batching (same queue keeps packet order)
+			}
+			this.dispatchPacket(packet, all);
 		} else {
 			// FalchusSpigot - remove unnecessary locks for packets (the packet queue is already thread safe)
 			this.i.add(new NetworkManager.QueuedPacket(packet, ArrayUtils.insert(0, listeners, listener)));
@@ -303,6 +507,7 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 
 	public void close(IChatBaseComponent ichatbasecomponent) {
 		this.i.clear(); // FlamePaper - Minetick fix memory leaks
+		this.flushOutbound(); // WindSpigot - deliver batched packets (e.g. the kick message) before closing
 		// Spigot Start
 		this.preparing = false;
 		// Spigot End
@@ -385,7 +590,7 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			}
 
 			if (this.channel.pipeline().get("compress") instanceof PacketCompressor) {
-				((PacketCompressor) this.channel.pipeline().get("decompress")).a(compressionThreshold);
+				((PacketCompressor) this.channel.pipeline().get("compress")).a(compressionThreshold); // WindSpigot - was "decompress" (ClassCastException)
 			} else {
 				this.channel.pipeline().addBefore("encoder", "compress",
 						new PacketCompressor(compressor, compressionThreshold)); // Paper

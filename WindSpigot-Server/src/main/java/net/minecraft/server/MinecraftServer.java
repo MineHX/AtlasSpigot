@@ -915,7 +915,13 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		}
 
 		this.methodProfiler.a("root");
-		this.B();
+		NetworkManager.batchingOutbound = true; // WindSpigot - outbound packet batching
+		try {
+			this.B();
+		} finally {
+			NetworkManager.batchingOutbound = false;
+			this.flushOutboundPackets();
+		}
 		if (i - this.X >= 5000000000L) {
 			this.X = i;
 			this.r.setPlayerSample(new ServerPing.ServerPingPlayerSample(this.J(), this.I()));
@@ -977,6 +983,39 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 
 	private WorldTickManager worldTickerManager;
 
+	/**
+	 * WindSpigot - send every connection's batched packets: one network-thread
+	 * task and one flush per connection.
+	 */
+	public void flushOutboundPackets() {
+		// One task per network thread, not per connection: each execute() on a
+		// sleeping event loop costs a selector wakeup syscall.
+		java.util.IdentityHashMap<io.netty.channel.EventLoop, List<NetworkManager>> byLoop = this.flushByLoop;
+		List<NetworkManager> connections = this.aq().getConnectedChannels();
+		synchronized (connections) {
+			for (int n = 0, size = connections.size(); n < size; n++) {
+				NetworkManager nm = connections.get(n);
+				if (nm.claimFlush()) {
+					byLoop.computeIfAbsent(nm.channel.eventLoop(), k -> new java.util.ArrayList<>()).add(nm);
+				}
+			}
+		}
+		if (byLoop.isEmpty()) {
+			return;
+		}
+		for (java.util.Map.Entry<io.netty.channel.EventLoop, List<NetworkManager>> e : byLoop.entrySet()) {
+			List<NetworkManager> batch = e.getValue();
+			e.getKey().execute(() -> {
+				for (int n = 0, size = batch.size(); n < size; n++) {
+					batch.get(n).drainOutboundOnEventLoop();
+				}
+			});
+		}
+		byLoop.clear();
+	}
+
+	private final java.util.IdentityHashMap<io.netty.channel.EventLoop, List<NetworkManager>> flushByLoop = new java.util.IdentityHashMap<>();
+
 	public void B() {
 		SpigotTimings.minecraftSchedulerTimer.startTiming(); // Spigot
 		this.methodProfiler.a("jobs");
@@ -992,6 +1031,7 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		*/
 		this.runAllTasks(); // Moved from waitUntilNextTick() for timings
 		// PandaSpigot end
+		this.flushOutboundPackets(); // WindSpigot - send responses to player actions (knockback) right away
 		SpigotTimings.minecraftSchedulerTimer.stopTiming(); // Spigot
 
 		this.methodProfiler.c("levels");
@@ -1046,6 +1086,7 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 
 		// WindSpigot - parallel worlds
 		this.worldTickerManager.tick();
+		this.flushOutboundPackets(); // WindSpigot - send world updates before the connection/player phases
 
 		// WindSpigot start - priority process queue
 		while (!priorityProcessQueue.isEmpty()) {

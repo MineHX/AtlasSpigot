@@ -1015,7 +1015,14 @@ public abstract class EntityLiving extends Entity {
 				addHorizontalZ = -addHorizontalZ;
 			}
 			
-			if (motX > motZ) {
+			// The ratios below divide by the attacker-victim distance on one axis,
+			// which is exactly 0 when both stand on the same X or Z (everyone
+			// teleported to one spawn point). 0 * Infinity made the motion NaN.
+			if (x == 0.0D) {
+				motZ += addHorizontalZ;
+			} else if (z == 0.0D) {
+				motX += addHorizontalX;
+			} else if (motX > motZ) {
 				double zXRatio = Math.abs(z) / Math.abs(x);
 				motX += addHorizontalX;
 				motZ += addHorizontalZ * zXRatio;
@@ -1037,6 +1044,11 @@ public abstract class EntityLiving extends Entity {
 			if (this.motY < kb.getVerticalMin()) {
 				this.motY = kb.getVerticalMin();
 			}
+			// Never let a bad knockback profile (e.g. zero friction) poison the
+			// entity's motion: NaN motion is never cleared and throws every tick.
+			if (!Double.isFinite(this.motX)) this.motX = 0.0D;
+			if (!Double.isFinite(this.motY)) this.motY = 0.0D;
+			if (!Double.isFinite(this.motZ)) this.motZ = 0.0D;
 		}
 	}
 

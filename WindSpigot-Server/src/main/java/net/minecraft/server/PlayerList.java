@@ -512,17 +512,31 @@ public abstract class PlayerList {
 		entityplayer.getBukkitEntity().disconnect(playerQuitEvent.getQuitMessage());
 		// CraftBukkit end
 
-		this.savePlayerFile(entityplayer);
+		// WindSpigot - a failure in any of these steps (e.g. a NaN position) used to
+		// skip the list removal below. The connection is already marked handled,
+		// so the player became an unkickable ghost. Always finish the removal.
 		WorldServer worldserver = entityplayer.u();
-
-		if (entityplayer.vehicle != null && !(entityplayer.vehicle instanceof EntityPlayer)) { // CraftBukkit - Don't
-																								// remove players
-			worldserver.removeEntity(entityplayer.vehicle);
-			PlayerList.f.debug("removing player mount");
+		try {
+			this.savePlayerFile(entityplayer);
+		} catch (Throwable t) {
+			PlayerList.f.error("Could not save " + entityplayer.getName() + " on disconnect", t);
 		}
+		try {
+			if (entityplayer.vehicle != null && !(entityplayer.vehicle instanceof EntityPlayer)) { // CraftBukkit - Don't
+																									// remove players
+				worldserver.removeEntity(entityplayer.vehicle);
+				PlayerList.f.debug("removing player mount");
+			}
 
-		worldserver.kill(entityplayer);
-		worldserver.getPlayerChunkMap().removePlayer(entityplayer);
+			worldserver.kill(entityplayer);
+		} catch (Throwable t) {
+			PlayerList.f.error("Could not remove " + entityplayer.getName() + " from its world on disconnect", t);
+		}
+		try {
+			worldserver.getPlayerChunkMap().removePlayer(entityplayer);
+		} catch (Throwable t) {
+			PlayerList.f.error("Could not remove " + entityplayer.getName() + " from the chunk map on disconnect", t);
+		}
 		this.players.remove(entityplayer);
 		this.uuidMap.remove(entityplayer.getUniqueID()); // PaperSpigot
 		this.playerMap.remove(entityplayer.getName()); // PaperSpigot

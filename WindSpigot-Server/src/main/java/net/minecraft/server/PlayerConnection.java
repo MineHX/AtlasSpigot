@@ -2668,7 +2668,8 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 
 	public void queuePacket(Packet<?> packet, int trackerThread) {
 		if (packet == null) return;
-		networkManager.fastNetworkManager.queuePacket(packet, trackerThread);
+		// WindSpigot - one outbound queue per connection, flushed at the tick's flush points
+		networkManager.queueBatched(packet);
 	}
 
 	public void sendPackets(List<Packet<?>> packets) {
@@ -2683,7 +2684,11 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 	}
 
 	public void sendQueuedPackets() {
-		networkManager.fastNetworkManager.flushQueuedPackets();
+		// WindSpigot - batched packets go out at the tick's flush points; outside
+		// a tick, send them now.
+		if (!NetworkManager.batchingOutbound) {
+			networkManager.flushOutbound();
+		}
 	}
 	// FalchusSpigot end
 

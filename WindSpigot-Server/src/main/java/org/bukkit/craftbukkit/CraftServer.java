@@ -1806,13 +1806,7 @@ public final class CraftServer implements Server {
 
 	@Override
 	public boolean isPrimaryThread() {
-		Thread current = Thread.currentThread();
-		
-		if (current.getName().indexOf("WindSpigot Parallel World Thread") != -1) {
-			return true;
-		}
-		
-		return current.equals(console.primaryThread);
+		return Thread.currentThread() == console.primaryThread;
 	}
 
 	@Override

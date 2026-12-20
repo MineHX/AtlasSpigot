@@ -295,6 +295,16 @@ public class WindSpigotConfig {
     private static void asyncPackets() {
         asyncKnockback = getBoolean("settings.async.knockback", false);
     }
+
+    // WindSpigot - encode, frame and compress each flush's play packets straight into
+    // one buffer per connection, skipping the per-packet netty pipeline. Packet
+    // interceptors that sit in the pipeline (ProtocolLib, packetevents) will not
+    // see these packets: turn this off if a plugin needs them.
+    public static boolean batchPacketEncoding;
+
+    private static void batchPacketEncoding() {
+        batchPacketEncoding = getBoolean("settings.batch-packet-encoding", true);
+    }
     
 	public static boolean pingCmd;
 	public static String pingSelfCmdString;
