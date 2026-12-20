@@ -916,11 +916,18 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 
 		this.methodProfiler.a("root");
 		NetworkManager.batchingOutbound = true; // WindSpigot - outbound packet batching
+		com.windpvp.windspigot.TickPhases.startTick();
 		try {
 			this.B();
 		} finally {
 			NetworkManager.batchingOutbound = false;
+			// WindSpigot - one flush per tick, after the tick: network threads then
+			// encode and write while the main thread sleeps, instead of competing
+			// with it for cores mid-tick
+			com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.OTHER);
 			this.flushOutboundPackets();
+			com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.FLUSH);
+			com.windpvp.windspigot.TickPhases.endTick();
 		}
 		if (i - this.X >= 5000000000L) {
 			this.X = i;
@@ -1003,15 +1010,18 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		if (byLoop.isEmpty()) {
 			return;
 		}
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.FLUSH);
+		// Waking a network thread costs the waker ~2ms on a busy machine (the woken
+		// thread preempts it), so the wakeups happen on the flusher thread.
+		java.util.ArrayList<Runnable> tasks = new java.util.ArrayList<>(byLoop.size() * 2);
 		for (java.util.Map.Entry<io.netty.channel.EventLoop, List<NetworkManager>> e : byLoop.entrySet()) {
+			io.netty.channel.EventLoop loop = e.getKey();
 			List<NetworkManager> batch = e.getValue();
-			e.getKey().execute(() -> {
-				for (int n = 0, size = batch.size(); n < size; n++) {
-					batch.get(n).drainOutboundOnEventLoop();
-				}
-			});
+			tasks.add(() -> loop.execute(() -> NetworkManager.drainGroup(batch)));
 		}
 		byLoop.clear();
+		com.windpvp.windspigot.network.PacketFlusher.submit(tasks);
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.WAKE);
 	}
 
 	private final java.util.IdentityHashMap<io.netty.channel.EventLoop, List<NetworkManager>> flushByLoop = new java.util.IdentityHashMap<>();
@@ -1031,7 +1041,8 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		*/
 		this.runAllTasks(); // Moved from waitUntilNextTick() for timings
 		// PandaSpigot end
-		this.flushOutboundPackets(); // WindSpigot - send responses to player actions (knockback) right away
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.TASKS);
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.FLUSH);
 		SpigotTimings.minecraftSchedulerTimer.stopTiming(); // Spigot
 
 		this.methodProfiler.c("levels");
@@ -1085,8 +1096,9 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		SpigotTimings.timeUpdateTimer.stopTiming(); // Spigot
 
 		// WindSpigot - parallel worlds
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.OTHER);
 		this.worldTickerManager.tick();
-		this.flushOutboundPackets(); // WindSpigot - send world updates before the connection/player phases
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.FLUSH);
 
 		// WindSpigot start - priority process queue
 		while (!priorityProcessQueue.isEmpty()) {
@@ -1096,11 +1108,14 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		
 		this.methodProfiler.c("connection");
 		SpigotTimings.connectionTimer.startTiming(); // Spigot
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.OTHER);
 		this.aq().c();
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.CONNECTIONS);
 		SpigotTimings.connectionTimer.stopTiming(); // Spigot
 		this.methodProfiler.c("players");
 		SpigotTimings.playerListTimer.startTiming(); // Spigot
 		this.v.tick();
+		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.PLAYERS);
 		SpigotTimings.playerListTimer.stopTiming(); // Spigot
 		this.methodProfiler.c("tickables");
 

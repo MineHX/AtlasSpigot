@@ -302,6 +302,12 @@ public class WindSpigotConfig {
     // see these packets: turn this off if a plugin needs them.
     public static boolean batchPacketEncoding;
 
+    public static boolean debugTickPhases;
+
+    private static void debugTickPhases() {
+        debugTickPhases = getBoolean("settings.debug-tick-phases", false);
+    }
+
     private static void batchPacketEncoding() {
         batchPacketEncoding = getBoolean("settings.batch-packet-encoding", true);
     }

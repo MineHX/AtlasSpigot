@@ -115,6 +115,7 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 
 	public void a(EnumProtocol protocol) {
 		this.channel.attr(NetworkManager.ATTRIBUTE_PROTOCOL).set(protocol);
+		this.protocolCache = protocol; // WindSpigot
 		this.channel.config().setAutoRead(true);
 	}
 
@@ -198,9 +199,12 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 	/** True while the main thread is inside a tick: queued packets wait for a flush point. */
 	public static volatile boolean batchingOutbound = false;
 
+	/** Mirror of the channel's protocol attribute, read on every packet send without an attribute-map search. */
+	private volatile EnumProtocol protocolCache;
+
 	private boolean queueOutbound(Packet<?> packet, GenericFutureListener<? extends Future<? super Void>>[] listeners) {
 		Channel ch = this.channel;
-		if (ch == null || ch.eventLoop().inEventLoop() || ch.attr(ATTRIBUTE_PROTOCOL).get() != EnumProtocol.PLAY
+		if (ch == null || this.protocolCache != EnumProtocol.PLAY || ch.eventLoop().inEventLoop()
 				|| EnumProtocol.getProtocolForPacket(packet) != EnumProtocol.PLAY) {
 			return false;
 		}
@@ -220,7 +224,7 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 		if (ch == null || !this.isConnected()) {
 			return;
 		}
-		if (ch.attr(ATTRIBUTE_PROTOCOL).get() != EnumProtocol.PLAY) {
+		if (this.protocolCache != EnumProtocol.PLAY) {
 			this.handle(packet);
 			return;
 		}
@@ -290,7 +294,44 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 	 * still applies. Packets that carry listeners go through the normal
 	 * pipeline, in order.
 	 */
+	/**
+	 * Set on a network thread while it drains a group of connections (see
+	 * {@link #drainGroup}): packet instance to its encoded id + data.
+	 */
+	private static final io.netty.util.concurrent.FastThreadLocal<java.util.IdentityHashMap<Packet<?>, io.netty.buffer.ByteBuf>> ENCODE_CACHE = new io.netty.util.concurrent.FastThreadLocal<java.util.IdentityHashMap<Packet<?>, io.netty.buffer.ByteBuf>>() {
+		@Override
+		protected java.util.IdentityHashMap<Packet<?>, io.netty.buffer.ByteBuf> initialValue() {
+			return new java.util.IdentityHashMap<>();
+		}
+	};
+
+	/** Runs on one event loop: drains each connection, sharing encoded packets between them. */
+	public static void drainGroup(java.util.List<NetworkManager> group) {
+		java.util.IdentityHashMap<Packet<?>, io.netty.buffer.ByteBuf> cache = ENCODE_CACHE.get();
+		try {
+			for (int n = 0, size = group.size(); n < size; n++) {
+				NetworkManager nm = group.get(n);
+				nm.sharedEncodeCacheLocal = cache;
+				try {
+					nm.drainOutbound();
+				} catch (Throwable t) {
+					LOGGER.warn("Failed to flush packets", t);
+				} finally {
+					nm.sharedEncodeCacheLocal = null;
+				}
+			}
+		} finally {
+			for (io.netty.buffer.ByteBuf buf : cache.values()) {
+				buf.release();
+			}
+			cache.clear();
+		}
+	}
+
+	private java.util.IdentityHashMap<Packet<?>, io.netty.buffer.ByteBuf> sharedEncodeCacheLocal;
+
 	private void drainOutboundBatched(Channel ch) {
+		java.util.IdentityHashMap<Packet<?>, io.netty.buffer.ByteBuf> sharedEncodeCache = this.sharedEncodeCacheLocal;
 		io.netty.channel.ChannelPipeline pipeline = ch.pipeline();
 		ChannelHandlerContext below = pipeline.context("prepender");
 		ChannelHandlerContext compressCtx = pipeline.context("compress");
@@ -330,25 +371,43 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 					continue;
 				}
 				Packet<?> packet = queued.a;
-				Integer id = protocol.a(EnumProtocolDirection.CLIENTBOUND, packet);
-				if (id == null) {
-					continue;
+				io.netty.buffer.ByteBuf src = sharedEncodeCache == null ? null : sharedEncodeCache.get(packet);
+				if (src == null) {
+					Integer id = protocol.a(EnumProtocolDirection.CLIENTBOUND, packet);
+					if (id == null) {
+						continue;
+					}
+					// a packet sent to several players on this network thread is encoded once
+					io.netty.buffer.ByteBuf target = sharedEncodeCache == null ? body.clear() : alloc.directBuffer(64);
+					try {
+						PacketDataSerializer out = target == body ? serializer : new PacketDataSerializer(target);
+						out.b(id);
+						packet.b(out);
+					} catch (Throwable t) {
+						if (target != body) {
+							target.release();
+						}
+						LOGGER.warn("Could not encode {}", packet.getClass().getSimpleName(), t);
+						continue;
+					}
+					if (target != body) {
+						sharedEncodeCache.put(packet, target);
+					}
+					src = target;
 				}
-				body.clear();
-				try {
-					serializer.b(id);
-					packet.b(serializer);
-				} catch (Throwable t) {
-					LOGGER.warn("Could not encode {}", packet.getClass().getSimpleName(), t);
-					continue;
-				}
+				int len = src.readableBytes();
 				if (batch == null) {
-					batch = alloc.directBuffer(Math.max(4096, body.readableBytes() + 8));
+					batch = alloc.directBuffer(Math.max(4096, len + 8));
 				}
-				if (compressor != null) {
+				if (compressor != null && len < compressor.getThreshold()) {
+					// below the threshold: [length][0 = uncompressed][id + data], no temp buffer
+					PacketPrepender.writeVarInt(batch, len + 1);
+					batch.writeByte(0);
+					batch.writeBytes(src, src.readerIndex(), len);
+				} else if (compressor != null) {
 					io.netty.buffer.ByteBuf framed;
 					try {
-						framed = compressor.compressFrame(compressCtx, body);
+						framed = compressor.compressFrame(compressCtx, src.duplicate());
 					} catch (Exception e) {
 						LOGGER.warn("Could not compress {}", packet.getClass().getSimpleName(), e);
 						continue;
@@ -357,8 +416,8 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 					batch.writeBytes(framed);
 					framed.release();
 				} else {
-					PacketPrepender.writeVarInt(batch, body.readableBytes());
-					batch.writeBytes(body);
+					PacketPrepender.writeVarInt(batch, len);
+					batch.writeBytes(src, src.readerIndex(), len);
 				}
 				wrote = true;
 			}
@@ -494,7 +553,9 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			((IUpdatePlayerListBox) this.m).c();
 		}
 
-		this.channel.flush();
+		// WindSpigot - no per-connection flush: off-loop sends are batched and
+		// flushed by flushOutbound, on-loop sends use writeAndFlush. A flush from
+		// this thread was one event-loop task and wakeup per player per tick.
 	}
 
 	public void a() {
