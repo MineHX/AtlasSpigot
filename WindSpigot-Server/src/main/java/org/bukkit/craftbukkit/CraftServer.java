@@ -1168,7 +1168,6 @@ public final class CraftServer implements Server {
 			ChunkRegionLoader regionLoader = (ChunkRegionLoader) chunkProviderServer.chunkLoader;
 
 			regionLoader.b.clear();
-			regionLoader.c.clear();
 
 			try {
 				FileIOThread.a().b();

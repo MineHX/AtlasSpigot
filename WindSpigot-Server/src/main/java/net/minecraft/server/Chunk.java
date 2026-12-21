@@ -56,7 +56,9 @@ public class Chunk {
 	// PaperSpigot end
 
 	// PaperSpigot start - ChunkMap caching
-	private PacketPlayOutMapChunk.ChunkMap chunkMap;
+	// WindSpigot - soft: this copy is ~12 KB per loaded chunk, a third of its memory.
+	// Worth keeping for a crowded spawn, not worth filling the heap for.
+	private java.lang.ref.SoftReference<PacketPlayOutMapChunk.ChunkMap> chunkMap;
 	private int emptySectionBits;
 
 	public PacketPlayOutMapChunk.ChunkMap getChunkMap(boolean groundUpContinuous, int primaryBitMask) {
@@ -89,11 +91,13 @@ public class Chunk {
 			}
 		}
 
-		if (isDirty || chunkMap == null) {
-			chunkMap = PacketPlayOutMapChunk.a(this, true, !world.worldProvider.o(), '\uffff');
+		PacketPlayOutMapChunk.ChunkMap cached = chunkMap == null ? null : chunkMap.get();
+		if (isDirty || cached == null) {
+			cached = PacketPlayOutMapChunk.a(this, true, !world.worldProvider.o(), '\uffff');
+			chunkMap = new java.lang.ref.SoftReference<>(cached);
 		}
 
-		return chunkMap;
+		return cached;
 	}
 	// PaperSpigot end
 

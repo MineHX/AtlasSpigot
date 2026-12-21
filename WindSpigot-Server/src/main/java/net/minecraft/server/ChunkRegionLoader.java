@@ -9,8 +9,6 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -19,8 +17,9 @@ public class ChunkRegionLoader implements IChunkLoader, IAsyncChunkSaver {
 
 	private static final Logger a = LogManager.getLogger();
 	// FlamePaper - Make b and c public
-	public final Map<ChunkCoordIntPair, NBTTagCompound> b = new ConcurrentHashMap<>();
-	public final Set<ChunkCoordIntPair> c = Collections.newSetFromMap(new ConcurrentHashMap<>());
+	/** WindSpigot - chunks waiting to be written, oldest first. Guarded by its own monitor. */
+	public final Map<ChunkCoordIntPair, NBTTagCompound> b = Collections.synchronizedMap(new java.util.LinkedHashMap<>());
+	private final Object writeLock = new Object();
 	private final File d;
 	private boolean e = false;
 
@@ -31,10 +30,8 @@ public class ChunkRegionLoader implements IChunkLoader, IAsyncChunkSaver {
 	// CraftBukkit start
 	public boolean chunkExists(World world, int i, int j) {
 		ChunkCoordIntPair chunkcoordintpair = new ChunkCoordIntPair(i, j);
-		if (this.c.contains(chunkcoordintpair)) {
-			if (this.b.containsKey(chunkcoordintpair)) {
-				return true;
-			}
+		if (this.b.containsKey(chunkcoordintpair)) {
+			return true; // WindSpigot - queued but not on disk yet; false here regenerated the chunk
 		}
 
 		final RegionFile region = RegionFileCache.a(this.d, i, j, false); // PaperSpigot
@@ -141,46 +138,52 @@ public class ChunkRegionLoader implements IChunkLoader, IAsyncChunkSaver {
 	}
 
 	protected void a(ChunkCoordIntPair chunkcoordintpair, NBTTagCompound nbttagcompound) {
-		if (!this.c.contains(chunkcoordintpair)) {
+		synchronized (this.b) {
 			this.b.put(chunkcoordintpair, nbttagcompound);
 		}
 
 		FileIOThread.a().a(this);
 	}
 
+	// WindSpigot - pending saves are written in the order they were queued, so
+	// neighbouring chunks go to the same region file, and taking the next one is
+	// O(1). An entry stays pending until it is on disk: a load during the write
+	// gets the new data, and a newer save during the write is kept.
 	@Override
 	public boolean c() {
-		if (this.b.isEmpty()) {
-			if (this.e) {
-				ChunkRegionLoader.a.info("ThreadedAnvilChunkStorage ({}): All chunks are saved",
-						new Object[] { this.d.getName() });
-			}
-
-			return false;
-		} else {
-			ChunkCoordIntPair chunkcoordintpair = this.b.keySet().iterator().next();
-
-			boolean flag;
-
-			try {
-				this.c.add(chunkcoordintpair);
-				NBTTagCompound nbttagcompound = this.b.remove(chunkcoordintpair);
-
-				if (nbttagcompound != null) {
-					try {
-						this.b(chunkcoordintpair, nbttagcompound);
-					} catch (Exception exception) {
-						ChunkRegionLoader.a.error("Failed to save chunk", exception);
-					}
-				}
-
-				flag = true;
-			} finally {
-				this.c.remove(chunkcoordintpair);
-			}
-
-			return flag;
+		synchronized (this.writeLock) { // the File IO thread and a flush on the main thread
+			return this.writeNext();
 		}
+	}
+
+	private boolean writeNext() {
+		ChunkCoordIntPair pos;
+		NBTTagCompound data;
+		synchronized (this.b) {
+			if (this.b.isEmpty()) {
+				if (this.e) {
+					ChunkRegionLoader.a.info("ThreadedAnvilChunkStorage ({}): All chunks are saved",
+							new Object[] { this.d.getName() });
+				}
+				return false;
+			}
+			Map.Entry<ChunkCoordIntPair, NBTTagCompound> next = this.b.entrySet().iterator().next();
+			pos = next.getKey();
+			data = next.getValue();
+		}
+
+		try {
+			this.b(pos, data);
+		} catch (Exception exception) {
+			ChunkRegionLoader.a.error("Failed to save chunk", exception);
+		}
+
+		synchronized (this.b) {
+			if (this.b.get(pos) == data) {
+				this.b.remove(pos);
+			}
+		}
+		return true;
 	}
 
 	private void b(ChunkCoordIntPair chunkcoordintpair, NBTTagCompound nbttagcompound) throws IOException {

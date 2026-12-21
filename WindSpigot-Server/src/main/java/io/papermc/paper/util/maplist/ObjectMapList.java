@@ -17,7 +17,11 @@ import it.unimi.dsi.fastutil.objects.ObjectSpliterator;
 @SuppressWarnings("unchecked")
 public final class ObjectMapList<T> extends AbstractReferenceList<T> implements Set<T> {
 
-	protected final Int2IntOpenHashMap objectToIndex;
+	// WindSpigot - null until the first add: a chunk has 16 of these lists, nearly all
+	// of them empty, and the maps were ~3 KB per loaded chunk
+	protected Int2IntOpenHashMap objectToIndex;
+	private final int expectedSize;
+	private final float loadFactor;
 
 	protected static final Object[] EMPTY_LIST = new Object[0];
 	protected T[] elements = (T[]) EMPTY_LIST;
@@ -28,8 +32,18 @@ public final class ObjectMapList<T> extends AbstractReferenceList<T> implements 
 	}
 
 	public ObjectMapList(int expectedSize, float loadFactor) {
-		this.objectToIndex = new Int2IntOpenHashMap(expectedSize, loadFactor);
-		this.objectToIndex.defaultReturnValue(Integer.MIN_VALUE);
+		this.expectedSize = expectedSize;
+		this.loadFactor = loadFactor;
+	}
+
+	private Int2IntOpenHashMap index() {
+		Int2IntOpenHashMap map = this.objectToIndex;
+		if (map == null) {
+			map = new Int2IntOpenHashMap(this.expectedSize, this.loadFactor);
+			map.defaultReturnValue(Integer.MIN_VALUE);
+			this.objectToIndex = map;
+		}
+		return map;
 	}
 
 	@Override
@@ -39,7 +53,7 @@ public final class ObjectMapList<T> extends AbstractReferenceList<T> implements 
 
 	@Override
 	public int indexOf(Object object) {
-		return this.objectToIndex.get(object.hashCode());
+		return this.count == 0 ? Integer.MIN_VALUE : this.objectToIndex.get(object.hashCode());
 	}
 
 	@Override
@@ -49,6 +63,9 @@ public final class ObjectMapList<T> extends AbstractReferenceList<T> implements 
 
 	@Override
 	public boolean remove(final Object object) {
+		if (this.count == 0) {
+			return false;
+		}
 		final int index = this.objectToIndex.remove(object.hashCode());
 		if (index == Integer.MIN_VALUE) {
 			return false;
@@ -69,7 +86,7 @@ public final class ObjectMapList<T> extends AbstractReferenceList<T> implements 
 	@Override
 	public boolean add(final T object) {
 		final int count = this.count;
-		final int currIndex = this.objectToIndex.putIfAbsent(object.hashCode(), count);
+		final int currIndex = this.index().putIfAbsent(object.hashCode(), count);
 
 		if (currIndex != Integer.MIN_VALUE) {
 			return false; // already in this list
@@ -89,7 +106,7 @@ public final class ObjectMapList<T> extends AbstractReferenceList<T> implements 
 
 	@Override
 	public void add(final int index, final T object) {
-		final int currIndex = this.objectToIndex.putIfAbsent(object.hashCode(), index);
+		final int currIndex = this.index().putIfAbsent(object.hashCode(), index);
 
 		if (currIndex != Integer.MIN_VALUE) {
 			return; // already in this list
@@ -124,7 +141,9 @@ public final class ObjectMapList<T> extends AbstractReferenceList<T> implements 
 
 	@Override
 	public void clear() {
-		this.objectToIndex.clear();
+		if (this.objectToIndex != null) {
+			this.objectToIndex.clear();
+		}
 		Arrays.fill(this.elements, 0, this.count, null);
 		this.count = 0;
 	}

@@ -85,6 +85,11 @@ public class ActivationRange {
 	 * @param world
 	 */
 	public static void activateEntities(World world) {
+		// WindSpigot - players are always active; with nothing else in the world
+		// (practice arenas) there is nothing to look for around them
+		if (world.entityList.size() <= world.players.size()) {
+			return;
+		}
 		SpigotTimings.entityActivationCheckTimer.startTiming();
 		final int miscActivationRange = world.spigotConfig.miscActivationRange;
 		final int animalActivationRange = world.spigotConfig.animalActivationRange;
