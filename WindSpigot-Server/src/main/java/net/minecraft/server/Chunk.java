@@ -37,6 +37,7 @@ public class Chunk {
 	// Keep this synced with entitySlices.add() and entitySlices.remove()
 	private final int[] itemCounts = new int[16];
 	private final int[] inventoryEntityCounts = new int[16];
+	private final int[] playerCounts = new int[16]; // WindSpigot - lets player-excluding queries skip player-only sections
 	// PaperSpigot end
 	private boolean done;
 	private boolean lit;
@@ -826,6 +827,8 @@ public class Chunk {
 			itemCounts[k]++;
 		} else if (entity instanceof IInventory) {
 			inventoryEntityCounts[k]++;
+		} else if (entity instanceof EntityHuman) {
+			playerCounts[k]++; // WindSpigot
 		}
 		// PaperSpigot end
 		// Spigot start - increment creature type count
@@ -867,6 +870,8 @@ public class Chunk {
 			itemCounts[i]--;
 		} else if (entity instanceof IInventory) {
 			inventoryEntityCounts[i]--;
+		} else if (entity instanceof EntityHuman) {
+			playerCounts[i]--; // WindSpigot
 		}
 		// PaperSpigot end
 		// Spigot start - decrement creature type count
@@ -1045,6 +1050,11 @@ public class Chunk {
 	// IonSpigot start - Optimise Entity Collisions
 	public boolean collectEntitiesByAmount(Entity source, AxisAlignedBB axisalignedbb, List<Entity> entities,
 			Predicate<? super Entity> by, int amount) {
+		return this.collectEntitiesByAmount(source, axisalignedbb, entities, by, amount, false);
+	}
+
+	public boolean collectEntitiesByAmount(Entity source, AxisAlignedBB axisalignedbb, List<Entity> entities,
+			Predicate<? super Entity> by, int amount, boolean skipPlayers) {
 		int i = MathHelper.floor((axisalignedbb.b - 2.0D) / 16.0D);
 		int j = MathHelper.floor((axisalignedbb.e + 2.0D) / 16.0D);
 
@@ -1053,7 +1063,10 @@ public class Chunk {
 
 		for (int k = i; k <= j; ++k) {
 			if (!this.entitySlices[k].isEmpty()) {
-				if (collectEntities(source, axisalignedbb, this.entitySlices[k], entities, by, amount)) {
+				if (skipPlayers && this.entitySlices[k].size() <= this.playerCounts[k]) {
+					continue; // WindSpigot
+				}
+				if (collectEntities(source, axisalignedbb, this.entitySlices[k], entities, by, amount, skipPlayers)) {
 					return true;
 				}
 			}
@@ -1063,10 +1076,13 @@ public class Chunk {
 	}
 
 	private boolean collectEntities(Entity source, AxisAlignedBB axisalignedbb, List<Entity> slice,
-			List<Entity> entities, Predicate<? super Entity> by, int amount) {
+			List<Entity> entities, Predicate<? super Entity> by, int amount, boolean skipPlayers) {
 		for (int i = 0; i < slice.size(); ++i) {
 			int next = world.random.nextInt(slice.size());
 			Entity entity = slice.get(next);
+			if (skipPlayers && entity instanceof EntityHuman) {
+				continue; // WindSpigot
+			}
 
 			if (entity.getBoundingBox().b(axisalignedbb) && entity != source && !entities.contains(entity)) {
 				if (by == null || by.apply(entity)) {
@@ -1104,6 +1120,11 @@ public class Chunk {
 	}
 
 	public void a(Entity entity, AxisAlignedBB axisalignedbb, List<Entity> list, Predicate<? super Entity> predicate) {
+		this.a(entity, axisalignedbb, list, predicate, false);
+	}
+
+	// WindSpigot - skipPlayers: ignore players, and skip sections that hold only players
+	public void a(Entity entity, AxisAlignedBB axisalignedbb, List<Entity> list, Predicate<? super Entity> predicate, boolean skipPlayers) {
 		int minSectionY = MathHelper.floor((axisalignedbb.b - 2.0D) / 16.0D);
 		int maxSectionY = MathHelper.floor((axisalignedbb.e + 2.0D) / 16.0D);
 
@@ -1126,8 +1147,14 @@ public class Chunk {
 					continue;
 				}
 				// PaperSpigot end
+				if (skipPlayers && this.entitySlices[sectionYIndex].size() <= this.playerCounts[sectionYIndex]) {
+					continue; // WindSpigot
+				}
 				while (iterator.hasNext()) {
 					Entity entityCheck = iterator.next();
+					if (skipPlayers && entityCheck instanceof EntityHuman) {
+						continue; // WindSpigot
+					}
 
 					if (entityCheck.getBoundingBox().contains(axisalignedbb) && entityCheck != entity) {
 						if (predicate == null || predicate.apply(entityCheck)) {

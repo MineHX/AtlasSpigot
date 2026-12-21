@@ -382,7 +382,7 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 				float deltaAngle = Math.abs(this.lastYaw - to.getYaw()) + Math.abs(this.lastPitch - to.getPitch());
 
 				if ((packetplayinflying.hasPos) && ((delta > 0.0D) && (this.checkMovement && !this.player.dead))) {
-					for (com.windpvp.windspigot.protocol.MovementListener movementListener : WindSpigot.getInstance().getMovementListeners()) {
+					for (com.windpvp.windspigot.protocol.MovementListener movementListener : WindSpigot.getInstance().getMovementListenerArray()) {
 						try {
 							movementListener.updateLocation(player, to, from, packetplayinflying);
 						} catch (Exception e) {
@@ -393,7 +393,7 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 
 				if ((packetplayinflying.hasLook)
 						&& ((deltaAngle > 0.0F) && (this.checkMovement && !this.player.dead))) {
-					for (com.windpvp.windspigot.protocol.MovementListener movementListener : WindSpigot.getInstance().getMovementListeners()) {
+					for (com.windpvp.windspigot.protocol.MovementListener movementListener : WindSpigot.getInstance().getMovementListenerArray()) {
 						try {
 							movementListener.updateRotation(player, to, from, packetplayinflying);
 						} catch (Exception e) {
@@ -1180,7 +1180,7 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 		// CraftBukkit end
 
 		try {
-			for (com.windpvp.windspigot.protocol.PacketListener packetListener : WindSpigot.getInstance().getPacketListeners()) {
+			for (com.windpvp.windspigot.protocol.PacketListener packetListener : WindSpigot.getInstance().getPacketListenerArray()) {
 				try {
 					if (!packetListener.onSentPacket(this, packet)) {
 						return;

@@ -62,32 +62,23 @@ public abstract class PlayerList {
 																									// Iterator safety
 	// private final Map<UUID, EntityPlayer> j = Maps.newHashMap();
 	// PaperSpigot start - Player lookup improvements
-	public final Map<String, EntityPlayer> playerMap = new Object2ObjectArrayMap<String, EntityPlayer>() {
-		
-		private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
-		
+	// WindSpigot - hash maps: the fastutil array maps (behind a lock) made every
+	// lookup, login and disconnect a linear scan over all online players
+	public final Map<String, EntityPlayer> playerMap = new java.util.concurrent.ConcurrentHashMap<String, EntityPlayer>() {
+
 		@Override
 		public EntityPlayer put(String key, EntityPlayer value) {
-			lock.writeLock().lock();
-			// WindSpigot - synchronize player map
-			try {
-				return super.put(key.toLowerCase(), value);
-			} finally {
-				lock.writeLock().unlock();
-			}
+			return super.put(key.toLowerCase(), value);
 		}
 
 		@Override
 		public EntityPlayer get(Object key) {
-			// WindSpigot - synchronize player map
-			lock.readLock().lock();
-			try {
-				// put the .playerConnection check done in other places here
-				EntityPlayer player = super.get(key instanceof String ? ((String) key).toLowerCase() : key);
-				return (player != null && player.playerConnection != null) ? player : null;
-			} finally {
-				lock.readLock().unlock();
+			if (key == null) {
+				return null;
 			}
+			// put the .playerConnection check done in other places here
+			EntityPlayer player = super.get(key instanceof String ? ((String) key).toLowerCase() : key);
+			return (player != null && player.playerConnection != null) ? player : null;
 		}
 
 		@Override
@@ -97,58 +88,35 @@ public abstract class PlayerList {
 
 		@Override
 		public EntityPlayer remove(Object key) {
-			// WindSpigot - synchronize player map
-			lock.writeLock().lock();
-			try {
-				return super.remove(key instanceof String ? ((String) key).toLowerCase() : key);
-			} finally {
-				lock.writeLock().unlock();
+			if (key == null) {
+				return null;
 			}
+			return super.remove(key instanceof String ? ((String) key).toLowerCase() : key);
 		}
 	};
-	public final Map<UUID, EntityPlayer> uuidMap = new Object2ObjectArrayMap<UUID, EntityPlayer>() {
-		
-		private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+	public final Map<UUID, EntityPlayer> uuidMap = new java.util.concurrent.ConcurrentHashMap<UUID, EntityPlayer>() {
 
 		@Override
 		public EntityPlayer get(Object key) {
-			// WindSpigot - synchronize uuid map
-			lock.readLock().lock();
-			try {
-				// put the .playerConnection check done in other places here
-				EntityPlayer player = super.get(key instanceof String ? ((String) key).toLowerCase() : key);
-				return (player != null && player.playerConnection != null) ? player : null;
-			} finally {
-				lock.readLock().unlock();
+			if (key == null) {
+				return null;
 			}
-		}
-		
-		@Override
-		public EntityPlayer put(UUID key, EntityPlayer value) {
-			lock.writeLock().lock();
-			// WindSpigot - synchronize uuid map
-			try {
-				return super.put(key, value);
-			} finally {
-				lock.writeLock().unlock();
-			}
+			// put the .playerConnection check done in other places here
+			EntityPlayer player = super.get(key);
+			return (player != null && player.playerConnection != null) ? player : null;
 		}
 
 		@Override
 		public boolean containsKey(Object key) {
-			// WindSpigot - synchronize uuid map
 			return get(key) != null;
 		}
 
 		@Override
 		public EntityPlayer remove(Object key) {
-			// WindSpigot - synchronize uuid map
-			lock.writeLock().lock();
-			try {
-				return super.remove(key);
-			} finally {
-				lock.writeLock().unlock();
+			if (key == null) {
+				return null;
 			}
+			return super.remove(key);
 		}
 	};
 	// PaperSpigot end
@@ -498,6 +466,52 @@ public abstract class PlayerList {
 		entityplayer.world.playerMap.move(entityplayer);
 	}
 
+	private final List<EntityPlayer> pendingTabRemovals = new ArrayList<>();
+
+	/** WindSpigot - send this tick's tab list removals: one packet per viewer. Main thread. */
+	public void flushTabRemovals() {
+		if (this.pendingTabRemovals.isEmpty()) {
+			return;
+		}
+		List<EntityPlayer> leavers = new ArrayList<>(this.pendingTabRemovals.size());
+		for (EntityPlayer leaver : this.pendingTabRemovals) {
+			// relogged in the same tick: the new login's ADD already replaced the entry
+			if (this.uuidMap.get(leaver.getUniqueID()) == null) {
+				leavers.add(leaver);
+			}
+		}
+		this.pendingTabRemovals.clear();
+		if (leavers.isEmpty()) {
+			return;
+		}
+		PacketPlayOutPlayerInfo all = new PacketPlayOutPlayerInfo(
+				PacketPlayOutPlayerInfo.EnumPlayerInfoAction.REMOVE_PLAYER, leavers);
+		for (int i = 0; i < this.players.size(); i++) {
+			EntityPlayer viewer = this.players.get(i);
+			org.bukkit.craftbukkit.entity.CraftPlayer bukkitViewer = viewer.getBukkitEntity();
+			List<EntityPlayer> visible = null; // null while the viewer sees every leaver
+			for (int j = 0; j < leavers.size(); j++) {
+				EntityPlayer leaver = leavers.get(j);
+				if (bukkitViewer.canSee(leaver.getBukkitEntity())) {
+					if (visible != null) {
+						visible.add(leaver);
+					}
+				} else {
+					bukkitViewer.removeDisconnectingPlayer(leaver.getBukkitEntity());
+					if (visible == null) {
+						visible = new ArrayList<>(leavers.subList(0, j));
+					}
+				}
+			}
+			if (visible == null) {
+				viewer.playerConnection.sendPacket(all);
+			} else if (!visible.isEmpty()) {
+				viewer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
+						PacketPlayOutPlayerInfo.EnumPlayerInfoAction.REMOVE_PLAYER, visible));
+			}
+		}
+	}
+
 	public String disconnect(EntityPlayer entityplayer) { // CraftBukkit - return string
 		entityplayer.b(StatisticList.f);
 
@@ -553,17 +567,10 @@ public abstract class PlayerList {
 		// CraftBukkit start
 		// this.sendAll(new PacketPlayOutPlayerInfo(EnumPlayerInfoAction.REMOVE_PLAYER,
 		// new EntityPlayer[] { entityplayer}));
-		PacketPlayOutPlayerInfo packet = new PacketPlayOutPlayerInfo(
-				PacketPlayOutPlayerInfo.EnumPlayerInfoAction.REMOVE_PLAYER, entityplayer);
-		for (int i = 0; i < players.size(); i++) {
-			EntityPlayer entityplayer2 = this.players.get(i);
-
-			if (entityplayer2.getBukkitEntity().canSee(entityplayer.getBukkitEntity())) {
-				entityplayer2.playerConnection.sendPacket(packet);
-			} else {
-				entityplayer2.getBukkitEntity().removeDisconnectingPlayer(entityplayer.getBukkitEntity());
-			}
-		}
+		// WindSpigot - tab list removals are sent once per tick, one packet per viewer
+		// listing every player that left (see flushTabRemovals). One packet per leaver
+		// per viewer was O(players^2) when everyone left at once.
+		this.pendingTabRemovals.add(entityplayer);
 		// This removes the scoreboard (and player reference) for the specific player in
 		// the manager
 		cserver.getScoreboardManager().removePlayer(entityplayer.getBukkitEntity());

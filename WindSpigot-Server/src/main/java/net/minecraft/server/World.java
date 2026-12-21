@@ -1409,6 +1409,9 @@ public abstract class World implements IBlockAccess {
 		for (IWorldAccess iWorldAccess : this.u) {
 			iWorldAccess.a(entity);
 		}
+		if (!entity.valid && hasCollisionBox(entity)) {
+			this.collisionBoxEntities++; // WindSpigot
+		}
 		entity.valid = true; // CraftBukkit
 	}
 
@@ -1417,8 +1420,22 @@ public abstract class World implements IBlockAccess {
 			iWorldAccess.b(entity);
 		}
 
+		if (entity.valid && hasCollisionBox(entity) && this.collisionBoxEntities > 0) {
+			this.collisionBoxEntities--; // WindSpigot
+		}
 		entity.valid = false; // CraftBukkit
 	}
+
+	// WindSpigot start - only boats and minecarts have entity collision boxes
+	// (Entity#S / Entity#j). While a world has none, moving entities skip the
+	// scan of every nearby entity in getCubes: with hundreds of players in one
+	// spot that scan was O(players) per movement packet.
+	private int collisionBoxEntities;
+
+	private static boolean hasCollisionBox(Entity entity) {
+		return entity instanceof EntityBoat || entity instanceof EntityMinecartAbstract;
+	}
+	// WindSpigot end
 
 	public void kill(Entity entity) {
 		if (entity.passenger != null) {
@@ -1585,6 +1602,9 @@ public abstract class World implements IBlockAccess {
 			return arraylist; // TacoSpigot - Optimize falling block movement
 		}
 
+		if (this.collisionBoxEntities == 0 && !hasCollisionBox(entity)) {
+			return arraylist; // WindSpigot
+		}
 		double d0 = 0.25D;
 		List list = this.getEntities(entity, axisalignedbb.grow(d0, d0, d0));
 
@@ -3046,6 +3066,11 @@ public abstract class World implements IBlockAccess {
 	// IonSpigot start - Optimise Entity Collisions
 	public List<Entity> getEntitiesByAmount(Entity entity, AxisAlignedBB axisalignedbb, Predicate<? super Entity> by,
 			int amount) {
+		return this.getEntitiesByAmount(entity, axisalignedbb, by, amount, false);
+	}
+
+	public List<Entity> getEntitiesByAmount(Entity entity, AxisAlignedBB axisalignedbb, Predicate<? super Entity> by,
+			int amount, boolean skipPlayers) {
 		List<Entity> entities = new ArrayList<>();
 
 		int i = MathHelper.floor((axisalignedbb.a - 2.0D) / 16.0D);
@@ -3056,7 +3081,7 @@ public abstract class World implements IBlockAccess {
 		for (int i1 = i; i1 <= j; ++i1) {
 			for (int j1 = k; j1 <= l; ++j1) {
 				if (this.isChunkLoaded(i1, j1, true)) {
-					if (this.getChunkAt(i1, j1).collectEntitiesByAmount(entity, axisalignedbb, entities, by, amount)) {
+					if (this.getChunkAt(i1, j1).collectEntitiesByAmount(entity, axisalignedbb, entities, by, amount, skipPlayers)) {
 						return entities;
 					}
 				}
@@ -3069,6 +3094,27 @@ public abstract class World implements IBlockAccess {
 
 	public List<Entity> getEntities(Entity entity, AxisAlignedBB axisalignedbb) {
 		return this.a(entity, axisalignedbb, IEntitySelector.d);
+	}
+
+	/**
+	 * WindSpigot - non-player entities in the box. With hundreds of players in one
+	 * spot, the player-wide scans (pickups, pushing) were O(players) per player.
+	 */
+	public List<Entity> getEntitiesExcludingPlayers(Entity entity, AxisAlignedBB axisalignedbb) {
+		ArrayList<Entity> arraylist = Lists.newArrayList();
+		int minChunkX = MathHelper.floor((axisalignedbb.a - 2.0D) / 16.0D);
+		int maxChunkX = MathHelper.floor((axisalignedbb.d + 2.0D) / 16.0D);
+		int minChunkZ = MathHelper.floor((axisalignedbb.c - 2.0D) / 16.0D);
+		int maxChunkZ = MathHelper.floor((axisalignedbb.f + 2.0D) / 16.0D);
+		for (int chunkX = minChunkX; chunkX <= maxChunkX; ++chunkX) {
+			for (int chunkZ = minChunkZ; chunkZ <= maxChunkZ; ++chunkZ) {
+				Chunk chunk = this.getChunkIfLoaded(chunkX, chunkZ);
+				if (chunk != null) {
+					chunk.a(entity, axisalignedbb, arraylist, IEntitySelector.d, true);
+				}
+			}
+		}
+		return arraylist;
 	}
 
 	public List<Entity> a(Entity entity, AxisAlignedBB axisalignedbb, Predicate<? super Entity> predicate) {

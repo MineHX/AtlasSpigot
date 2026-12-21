@@ -158,7 +158,7 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			if (this.m instanceof PlayerConnection) {
 				try {
 					for (com.windpvp.windspigot.protocol.PacketListener packetListener : WindSpigot.getInstance()
-							.getPacketListeners()) {
+							.getPacketListenerArray()) {
 						if (!packetListener.onReceivedPacket((PlayerConnection) this.m, packet)) {
 							return;
 						}
@@ -192,12 +192,82 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 	// everything queued and flushes once. During a server tick the queue is only
 	// flushed at fixed points (see MinecraftServer#flushOutboundPackets), outside
 	// a tick it is flushed right away.
-	private final Queue<QueuedPacket> outbound = io.netty.util.internal.PlatformDependent.newMpscQueue();
+	// a Packet, or a QueuedPacket when it carries listeners (no wrapper allocation per packet)
+	private final com.windpvp.windspigot.async.MpscLinkedQueue<Object> outbound = new com.windpvp.windspigot.async.MpscLinkedQueue<>(); // wait-free offer
+
+	// Backpressure: packets queued but not yet written. When a client (or the
+	// network threads) can't keep up, packets that are safe to lose are dropped
+	// instead of piling up on the heap: in a 1000-player crowd that backlog
+	// filled a 4 GB heap and stalled the server for 15+ seconds.
+	private final java.util.concurrent.atomic.AtomicInteger outboundCount = new java.util.concurrent.atomic.AtomicInteger();
+	public static final java.util.concurrent.atomic.LongAdder droppedPackets = new java.util.concurrent.atomic.LongAdder();
+
+	/** Sounds, particles and swing animations: losing one never desyncs the client. */
+	private static boolean isDroppable(Packet<?> packet) {
+		return packet instanceof PacketPlayOutNamedSoundEffect || packet instanceof PacketPlayOutWorldParticles
+				|| packet instanceof PacketPlayOutAnimation || packet instanceof PacketPlayOutWorldEvent;
+	}
+
+	/** False if the packet was dropped because this connection is backed up. */
+	private boolean admit(Packet<?> packet) {
+		if (isDroppable(packet) && this.isBackedUp()) {
+			droppedPackets.increment();
+			return false;
+		}
+		this.outboundCount.incrementAndGet();
+		return true;
+	}
+
+	private Object pollOutbound() {
+		Object polled = this.outbound.poll();
+		if (polled != null) {
+			this.outboundCount.decrementAndGet();
+		}
+		return polled;
+	}
+
+	/**
+	 * WindSpigot - this connection has more queued than it can send: its socket
+	 * buffer is over netty's high water mark, or the queue is long.
+	 */
+	public boolean isBackedUp() {
+		Channel ch = this.channel;
+		return this.outboundCount.get() > OUTBOUND_BACKED_UP || (ch != null && !ch.isWritable());
+	}
+
+	private static final int OUTBOUND_BACKED_UP = 1024;
+
+	/** Total packets waiting in all outbound queues (debug metric). */
+	public int outboundBacklog() {
+		return this.outboundCount.get();
+	}
 	private final java.util.concurrent.atomic.AtomicBoolean flushScheduled = new java.util.concurrent.atomic.AtomicBoolean();
 	private final Runnable drainOutboundTask = this::drainOutbound;
 
 	/** True while the main thread is inside a tick: queued packets wait for a flush point. */
 	public static volatile boolean batchingOutbound = false;
+
+	/** The server thread: it never flushes per packet (see {@link #afterQueue}). */
+	public static volatile Thread mainThread;
+	/** Set when the main thread queued packets outside a tick; cleared by the next flush. */
+	public static volatile boolean mainThreadQueued;
+
+	/**
+	 * After a packet is queued: during a tick nothing (the tick flushes); on the
+	 * main thread outside a tick (handling client packets) only remember it, the
+	 * server flushes when it goes idle or starts the next tick; on any other
+	 * thread flush now.
+	 */
+	private void afterQueue() {
+		if (batchingOutbound) {
+			return;
+		}
+		if (Thread.currentThread() == mainThread) {
+			mainThreadQueued = true;
+			return;
+		}
+		this.flushOutbound();
+	}
 
 	/** Mirror of the channel's protocol attribute, read on every packet send without an attribute-map search. */
 	private volatile EnumProtocol protocolCache;
@@ -208,10 +278,11 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 				|| EnumProtocol.getProtocolForPacket(packet) != EnumProtocol.PLAY) {
 			return false;
 		}
-		this.outbound.add(new QueuedPacket(packet, listeners));
-		if (!batchingOutbound) {
-			this.flushOutbound();
+		if (!this.admit(packet)) {
+			return true;
 		}
+		this.outbound.offer(listeners == null || listeners.length == 0 ? packet : new QueuedPacket(packet, listeners));
+		this.afterQueue();
 		return true;
 	}
 
@@ -228,10 +299,11 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			this.handle(packet);
 			return;
 		}
-		this.outbound.add(new QueuedPacket(packet, (GenericFutureListener<? extends Future<? super Void>>[]) null));
-		if (!batchingOutbound) {
-			this.flushOutbound();
+		if (!this.admit(packet)) {
+			return;
 		}
+		this.outbound.offer(packet);
+		this.afterQueue();
 	}
 
 	/**
@@ -264,18 +336,20 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 		this.flushScheduled.set(false);
 		Channel ch = this.channel;
 		if (!ch.isActive()) {
-			this.outbound.clear();
+			while (this.pollOutbound() != null) {
+			}
 			return;
 		}
 		if (WindSpigotConfig.batchPacketEncoding) {
 			this.drainOutboundBatched(ch);
 			return;
 		}
-		QueuedPacket queued;
+		Object polled;
 		boolean wrote = false;
-		while ((queued = this.outbound.poll()) != null) {
-			if (queued.b == null || queued.b.length == 0) {
-				ch.write(queued.a, ch.voidPromise());
+		while ((polled = this.pollOutbound()) != null) {
+			QueuedPacket queued = polled instanceof QueuedPacket ? (QueuedPacket) polled : null;
+			if (queued == null) {
+				ch.write(polled, ch.voidPromise());
 			} else {
 				ChannelFuture future = ch.write(queued.a);
 				future.addListeners(queued.b);
@@ -338,10 +412,11 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 		PacketCompressor compressor = compressCtx == null ? null : (PacketCompressor) compressCtx.handler();
 		EnumProtocol protocol = ch.attr(ATTRIBUTE_PROTOCOL).get();
 		if (below == null || protocol != EnumProtocol.PLAY) {
-			QueuedPacket queued;
-			while ((queued = this.outbound.poll()) != null) {
-				ChannelFuture future = ch.write(queued.a);
-				if (queued.b != null && queued.b.length > 0) {
+			Object polled;
+			while ((polled = this.pollOutbound()) != null) {
+				QueuedPacket queued = polled instanceof QueuedPacket ? (QueuedPacket) polled : null;
+				ChannelFuture future = ch.write(queued == null ? polled : queued.a);
+				if (queued != null) {
 					future.addListeners(queued.b);
 				}
 				future.addListener(ChannelFutureListener.FIRE_EXCEPTION_ON_FAILURE);
@@ -350,15 +425,17 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			return;
 		}
 
+		final boolean congested = !ch.isWritable(); // WindSpigot - socket buffer above netty's high water mark
 		io.netty.buffer.ByteBufAllocator alloc = ch.alloc();
 		io.netty.buffer.ByteBuf batch = null;
 		io.netty.buffer.ByteBuf body = alloc.directBuffer(256);
 		PacketDataSerializer serializer = new PacketDataSerializer(body);
 		boolean wrote = false;
 		try {
-			QueuedPacket queued;
-			while ((queued = this.outbound.poll()) != null) {
-				if (queued.b != null && queued.b.length > 0) {
+			Object polled;
+			while ((polled = this.pollOutbound()) != null) {
+				if (polled instanceof QueuedPacket) {
+					QueuedPacket queued = (QueuedPacket) polled;
 					// keep order: send what is batched so far, then this packet normally
 					if (batch != null) {
 						below.write(batch, ch.voidPromise());
@@ -370,7 +447,11 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 					wrote = true;
 					continue;
 				}
-				Packet<?> packet = queued.a;
+				Packet<?> packet = (Packet<?>) polled;
+				if (congested && isDroppable(packet)) {
+					droppedPackets.increment(); // the client is not reading fast enough
+					continue;
+				}
 				io.netty.buffer.ByteBuf src = sharedEncodeCache == null ? null : sharedEncodeCache.get(packet);
 				if (src == null) {
 					Integer id = protocol.a(EnumProtocolDirection.CLIENTBOUND, packet);

@@ -195,6 +195,12 @@ public class PlayerMap {
 
 						double playerDistSqrd = player.e(x, y, z);
 						if (playerDistSqrd < distanceSqrd) {
+							// WindSpigot - max-tracked-players: no sounds/effects from players this
+							// viewer does not see (in a crowd these went to everyone: O(players^2))
+							if (source != null && player.playerTrackRange != Double.MAX_VALUE
+									&& Math.max(Math.abs(source.locX - player.locX), Math.abs(source.locZ - player.locZ)) > player.playerTrackRange) {
+								continue;
+							}
 							player.playerConnection.sendPacket(packet);
 						}
 					}

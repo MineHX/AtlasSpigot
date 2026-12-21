@@ -188,6 +188,7 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 
 		this.serverThread = primaryThread = new Thread(this, "Server thread"); // Moved from main
 		this.serverThread.setPriority(Thread.MAX_PRIORITY); // WindSpigot - the tick thread wins over workers, network and JIT threads
+		NetworkManager.mainThread = this.serverThread; // WindSpigot - outbound packet batching
 	}
 
 	public abstract PropertyManager getPropertyManager();
@@ -505,6 +506,7 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 				MinecraftServer.LOGGER.info("Saving players");
 				this.v.savePlayers();
 				this.v.u();
+				com.windpvp.windspigot.async.PlayerDataIO.flush(); // WindSpigot - wait for queued player data writes
 				try {
 					Thread.sleep(100);
 				} catch (InterruptedException ex) {
@@ -840,6 +842,10 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 
     @Override
     protected void waitForTasks() {
+        // WindSpigot - about to sleep: send what handling client packets queued
+        if (NetworkManager.mainThreadQueued) {
+            this.flushOutboundPackets();
+        }
         long waitTime = this.waitingForNextTick ? this.ab - getNanoTime() : IAsyncTaskHandler.BLOCK_TIME_NANOS;
         LockSupport.parkNanos("waiting for tasks", waitTime);
     }
@@ -916,6 +922,9 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		}
 
 		this.methodProfiler.a("root");
+		if (NetworkManager.mainThreadQueued) {
+			this.flushOutboundPackets(); // WindSpigot - what packet handling queued since the last flush
+		}
 		NetworkManager.batchingOutbound = true; // WindSpigot - outbound packet batching
 		com.windpvp.windspigot.TickPhases.startTick();
 		try {
@@ -995,7 +1004,25 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 	 * WindSpigot - send every connection's batched packets: one network-thread
 	 * task and one flush per connection.
 	 */
+	/** WindSpigot - debug: queued outbound packets (total, worst connection) and drops so far. */
+	public String outboundStats() {
+		long total = 0;
+		int worst = 0;
+		List<NetworkManager> connections = this.aq().getConnectedChannels();
+		synchronized (connections) {
+			for (int n = 0, size = connections.size(); n < size; n++) {
+				int b = connections.get(n).outboundBacklog();
+				total += b;
+				worst = Math.max(worst, b);
+			}
+		}
+		Runtime rt = Runtime.getRuntime();
+		return "backlog " + total + " (max " + worst + ") dropped " + NetworkManager.droppedPackets.sum() + " heap "
+				+ ((rt.totalMemory() - rt.freeMemory()) >> 20) + "M";
+	}
+
 	public void flushOutboundPackets() {
+		NetworkManager.mainThreadQueued = false;
 		// One task per network thread, not per connection: each execute() on a
 		// sleeping event loop costs a selector wakeup syscall.
 		java.util.IdentityHashMap<io.netty.channel.EventLoop, List<NetworkManager>> byLoop = this.flushByLoop;

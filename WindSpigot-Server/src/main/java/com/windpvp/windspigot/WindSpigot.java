@@ -146,10 +146,24 @@ public class WindSpigot {
 	
 	public void registerPacketListener(PacketListener packetListener) {
 		this.packetListeners.add(packetListener);
+		this.packetListenerArray = this.packetListeners.toArray(new PacketListener[0]);
 	}
 
 	public void unregisterPacketListener(PacketListener packetListener) {
 		this.packetListeners.remove(packetListener);
+		this.packetListenerArray = this.packetListeners.toArray(new PacketListener[0]);
+	}
+
+	// WindSpigot - iterated for every packet sent and received: an array, no iterator allocation
+	private volatile PacketListener[] packetListenerArray = new PacketListener[0];
+	private volatile MovementListener[] movementListenerArray = new MovementListener[0];
+
+	public PacketListener[] getPacketListenerArray() {
+		return this.packetListenerArray;
+	}
+
+	public MovementListener[] getMovementListenerArray() {
+		return this.movementListenerArray;
 	}
 
 	public Set<PacketListener> getPacketListeners() {
@@ -158,10 +172,12 @@ public class WindSpigot {
 
 	public void registerMovementListener(MovementListener movementListener) {
 		this.movementListeners.add(movementListener);
+		this.movementListenerArray = this.movementListeners.toArray(new MovementListener[0]);
 	}
 
 	public void unregisterMovementListener(MovementListener movementListener) {
 		this.movementListeners.remove(movementListener);
+		this.movementListenerArray = this.movementListeners.toArray(new MovementListener[0]);
 	}
 
 	public Set<MovementListener> getMovementListeners() {

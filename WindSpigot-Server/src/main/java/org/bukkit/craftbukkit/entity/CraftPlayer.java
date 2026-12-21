@@ -1124,7 +1124,7 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
 
 	@Override
 	public boolean canSee(Player player) {
-		return !hiddenPlayers.contains(player.getUniqueId());
+		return hiddenPlayers.isEmpty() || !hiddenPlayers.contains(player.getUniqueId()); // WindSpigot - hot in every nearby broadcast; skip the hash lookup when nothing is hidden
 	}
 
 	@Override

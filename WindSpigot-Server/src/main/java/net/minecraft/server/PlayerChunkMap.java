@@ -361,7 +361,7 @@ public class PlayerChunkMap {
 
 	class PlayerChunk {
 
-		private final List<EntityPlayer> b = new ObjectArrayList<>(); // FalchusSpigot - ArrayList -> ObjectArrayList
+		private final java.util.Set<EntityPlayer> b = new it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<>(); // WindSpigot - O(1) contains (was a list: O(players) per chunk per joining player)
 		private final ChunkCoordIntPair location;
 		private short[] dirtyBlocks = new short[64];
 		private int dirtyCount;

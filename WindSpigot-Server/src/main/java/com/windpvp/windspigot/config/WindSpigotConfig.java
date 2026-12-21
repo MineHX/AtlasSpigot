@@ -304,9 +304,25 @@ public class WindSpigotConfig {
 
     public static boolean debugTickPhases;
 
+    // Most player disconnects handled per tick (0 = no limit). The rest wait for the next ticks.
+    public static int maxDisconnectsPerTick;
+
+    private static void maxDisconnectsPerTick() {
+        maxDisconnectsPerTick = getInt("settings.max-disconnects-per-tick", 50);
+    }
+
     // WindSpigot - threads (including the main thread) in the shared worker pool
     // used by the parallel tick phases. 0 = one per available core.
     public static int workerThreads;
+
+    // WindSpigot - each player sees at most this many other players, the nearest
+    // ones (0 = no limit). Cuts the O(players^2) movement packets of a crowd at
+    // one spot (SOTW) to O(players * limit).
+    public static int maxTrackedPlayers;
+
+    private static void maxTrackedPlayers() {
+        maxTrackedPlayers = getInt("settings.max-tracked-players", 0);
+    }
 
     private static void workerThreads() {
         int n = getInt("settings.worker-threads", 0);

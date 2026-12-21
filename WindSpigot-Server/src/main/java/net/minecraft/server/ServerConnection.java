@@ -149,6 +149,10 @@ public class ServerConnection {
 			}
 			// Spigot End
 			Iterator<NetworkManager> iterator = this.h.iterator();
+			// WindSpigot - spread mass disconnects (proxy restart, everyone leaving at
+			// once) over several ticks instead of doing them all in one
+			int disconnectsLeft = com.windpvp.windspigot.config.WindSpigotConfig.maxDisconnectsPerTick > 0
+					? com.windpvp.windspigot.config.WindSpigotConfig.maxDisconnectsPerTick : Integer.MAX_VALUE;
 
 			while (iterator.hasNext()) {
 				final NetworkManager networkmanager = iterator.next();
@@ -162,6 +166,10 @@ public class ServerConnection {
 							continue;
 						}
 						// Spigot End
+						if (disconnectsLeft <= 0) {
+							continue; // next tick
+						}
+						disconnectsLeft--;
 						iterator.remove();
 						networkmanager.l();
 					} else {
@@ -190,6 +198,7 @@ public class ServerConnection {
 			}
 
 		}
+		this.server.getPlayerList().flushTabRemovals(); // WindSpigot
 	}
 
 	public MinecraftServer d() {

@@ -109,3 +109,39 @@ Results, 300 bots fighting, server pinned to 4 cores, last 10 s per spark:
 | + worker pool, main thread priority | **4.9 ms** | **10.2 ms** | **12.5 ms** | 20 | 1051 |
 
 Last-build phase averages per tick: entities 2.7 ms, tracker 1.6 ms, wake 0.8 ms, everything else under 0.2 ms. Packets are handled between ticks (PandaSpigot's tick loop runs tasks while it waits), so they don't count in MSPT.
+
+### Phase 3/6: crowds, async IO, mass leave (commit after d7ed004)
+Scenario: 1,000 bots join 60 per 1.5 s, walk around one spawn for 30 s, then all disconnect at once. Server on 4 pinned cores.
+
+Mass leave was a **13–23 s freeze**. The real cause was not the disconnect code: it was **outbound packet backlog filling the heap**. With 1,000 players in one spot, every client was sent far more than the bots (or the event loops) could drain. Queues grew to 2–5 million packets, the 4 GB heap filled, and ZGC allocation stalls (11.9 s in one tick) froze the main thread. The leave happened to land while the heap was full. Fixes:
+- **Backpressure** (`NetworkManager.admit/isBackedUp`): a connection is "backed up" when it has >1024 queued packets or its socket is over Netty's high water mark. For a backed-up viewer:
+  - sounds, particles, swing animations and world events are dropped, both when queued and when drained;
+  - the tracker skips relative moves, velocity and head rotation and flags the viewer, so it gets an absolute teleport once it catches up (`EntityTrackerEntry.queueMovementToWatchers`);
+  - no new entity spawns are sent to it (added once it catches up).
+- **Sounds follow `max-tracked-players`** (`PlayerMap.sendPacketNearby`): a viewer doesn't get sounds from players outside its track range. In a crowd every footstep went to every player (O(n²)).
+- **Track-range hysteresis** (`EntityTrackerEntry.c`/`removeFarPlayers`): a shown player stays until 1.5x the cutoff + 2 blocks, so players near the Nth-nearest distance don't despawn/respawn every update (that churn was 5,000 spawn packets per tick).
+- **Tab-list removals batched** (`PlayerList.flushTabRemovals`, called at the end of `ServerConnection.c`): one PlayerInfo REMOVE per viewer per tick listing all leavers, instead of one per leaver per viewer. A player who relogs in the same tick is skipped.
+- **`settings.max-disconnects-per-tick`** (default 50, 0 = no limit): the rest wait for the next ticks. Spreads quit events, saves and chunk-map removal.
+- `PlayerList.playerMap`/`uuidMap`: fastutil array maps (linear scan behind a lock) replaced by `ConcurrentHashMap` with the same lowercase / `playerConnection != null` semantics.
+- Wait-free Vyukov MPSC queue (`async.MpscLinkedQueue`) for `outbound`. JCTools' array queue made producers spin while another producer resized it.
+- Debug: the tick-phase line now ends with `backlog N (max M) dropped D heap XM` (queued outbound packets on all connections and on the worst one, drops so far).
+
+Earlier in this step (same commit):
+- **Async player data** (`async.PlayerDataIO`, one thread): player .dat files and stats JSON are snapshotted on the main thread and written in the background. Loads check pending writes first. Shutdown waits for the queue.
+- `UserCache`: the save at every login (O(n²) over the cache) is now a coalesced background save.
+- Crowd O(n²) cuts: players skip player entities in touch/push scans (`Chunk.playerCounts`, `World.getEntitiesExcludingPlayers`); `World.getCubes` skips the entity scan when the world has no boats/minecarts; `EnumProtocol` packet lookup cached in a `ClassValue`; `CraftPlayer.canSee` fast path when nothing is hidden; `CompatHacks.hasProtocolSupport` cached; plugin packet/movement listener arrays volatile instead of copied.
+- `PlayerChunk` viewer list is a linked hash set (`contains` was O(n) per chunk per join).
+- **`settings.max-tracked-players`** (0 = off): each player sees only its N nearest players (box distance via quickselect, recomputed every 10 ticks per player in parallel on the worker pool). 100 is a good value for SOTW.
+- **Use generational ZGC** (`-XX:+UseZGC`): G1 had 200–580 ms young pauses during the 1,000 join even when tuned.
+
+Results:
+
+| scenario | before | after |
+|---|---|---|
+| 1,000 leave at once | one 13–23 s tick, 300–460 ticks behind, heap full | worst tick ~100 ms (one 731 ms tick on the first leave after boot), no "Can't keep up" |
+| 1,000 in one crowd | backlog grew to 5 M packets, heap 4 GB | backlog ~1 M (~1,000 per connection), heap 1–3 GB |
+| 300 fighting (warm) | 4.9 / 10.2 / 12.5 ms (median / p95 / max) | **4.6 / 8.9 / 12.9 ms**, TPS 20, 0 rubber-banding |
+
+Notes:
+- The bots read slowly when 1,000 run on 12 cores, so the drop counters run high in the crowd test. Real clients drain faster.
+- Quit messages are still one chat packet per leaver per player (`PlayerConnection.a`). HCF/practice plugins usually clear them; if not, a 1,000-player leave sends ~1 M chat packets (spread over the ticks by `max-disconnects-per-tick`).

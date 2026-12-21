@@ -202,6 +202,9 @@ public class EntityTrackerEntry {
 			double d1 = entityplayer.locZ - this.tracker.locZ;
 			int range = this.getRange();
 
+			if (this.tracker instanceof EntityPlayer && entityplayer.playerTrackRange < range) {
+				range = (int) Math.ceil(Math.min(range, entityplayer.playerTrackRange * 1.5D + 2.0D)); // WindSpigot - max-tracked-players, same hysteresis as c()
+			}
 			if (!(d0 >= (-range) && d0 <= range && d1 >= (-range) && d1 <= range) || withinNoTrack()) {
 				toRemove.add(entityplayer);
 			}
@@ -408,8 +411,17 @@ public class EntityTrackerEntry {
 					} else {
 						PacketPlayOutEntityTeleport teleportPacket = null;
 
-						for (java.util.Map.Entry<EntityPlayer, Boolean> viewer : trackedPlayerMap.entrySet()) {
-							if (viewer.getValue()) {
+						// WindSpigot - fast iterator reuses one entry object (this ran for every moving entity every tick)
+						it.unimi.dsi.fastutil.objects.ObjectIterator<it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry<EntityPlayer>> viewers = ((it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap<EntityPlayer>) trackedPlayerMap).reference2BooleanEntrySet().fastIterator();
+						while (viewers.hasNext()) {
+							it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry<EntityPlayer> viewer = viewers.next();
+							if (viewer.getKey().playerConnection.networkManager.isBackedUp()) {
+								// WindSpigot - this client is not keeping up: skip the relative move, it
+								// gets an absolute teleport on the first update once it has caught up
+								viewer.setValue(true);
+								continue;
+							}
+							if (viewer.getBooleanValue()) {
 								viewer.setValue(false);
 								if (teleportPacket == null) {
 									teleportPacket = new PacketPlayOutEntityTeleport(this.tracker.getId(), i, j, k,
@@ -489,7 +501,7 @@ public class EntityTrackerEntry {
 
 		// FalchusSpigot start
 		if (vehicleUpdate != null || movementPacketUpdate != null || velocityPacketUpdate != null || headYawUpdate != null) {
-			queueToWatchers(trackerThread, vehicleUpdate, movementPacketUpdate, velocityPacketUpdate, headYawUpdate);
+			queueMovementToWatchers(vehicleUpdate, movementPacketUpdate, velocityPacketUpdate, headYawUpdate);
 		}
 		// FalchusSpigot end
 	}
@@ -532,6 +544,40 @@ public class EntityTrackerEntry {
 	}
 	
 	// FalchusSpigot start
+	/**
+	 * WindSpigot - like queueToWatchers, but a backed-up viewer only gets the
+	 * vehicle update: position, velocity and head rotation are skipped (the
+	 * position is restored by an absolute teleport later, see track()).
+	 */
+	private void queueMovementToWatchers(Packet<?> vehicle, Packet<?> movement, Packet<?> velocity, Packet<?> headYaw) {
+		it.unimi.dsi.fastutil.objects.ObjectIterator<it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry<EntityPlayer>> viewers = ((it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap<EntityPlayer>) trackedPlayerMap).reference2BooleanEntrySet().fastIterator();
+		while (viewers.hasNext()) {
+			it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry<EntityPlayer> viewer = viewers.next();
+			PlayerConnection connection = viewer.getKey().playerConnection;
+			if (vehicle != null) {
+				connection.queuePacket(vehicle, trackerThread);
+			}
+			if (connection.networkManager.isBackedUp()) {
+				if (movement != null) {
+					viewer.setValue(true);
+				}
+				continue;
+			}
+			if (movement != null) {
+				connection.queuePacket(movement, trackerThread);
+				if (movement instanceof PacketPlayOutEntityTeleport) {
+					viewer.setValue(false);
+				}
+			}
+			if (velocity != null) {
+				connection.queuePacket(velocity, trackerThread);
+			}
+			if (headYaw != null) {
+				connection.queuePacket(headYaw, trackerThread);
+			}
+		}
+	}
+
 	private void queueToWatchers(int trackerThread, Packet<?>... packets) {
 		for (EntityPlayer entityPlayer : trackedPlayers) {
 			for (Packet<?> packet : packets) {
@@ -594,6 +640,10 @@ public class EntityTrackerEntry {
 		if (entityplayer != this.tracker) {
 			boolean isPlayerEntityTracked = this.trackedPlayers.contains(entityplayer);
 			if (this.c(entityplayer)) {
+				if (!isPlayerEntityTracked && entityplayer.playerConnection != null
+						&& entityplayer.playerConnection.networkManager.isBackedUp()) {
+					return; // WindSpigot - no new spawns for a client that is not keeping up; added once it catches up
+				}
 				if (!isPlayerEntityTracked && (this.e(entityplayer) || this.tracker.attachedToPlayer)) {
 					if (this.tracker instanceof EntityPlayer && withinNoTrack()) {
 						return;
@@ -732,7 +782,17 @@ public class EntityTrackerEntry {
 		double d1 = entityplayer.locZ - this.tracker.locZ;
 		// CraftBukkit end
 
-		return d0 >= (-this.b) && d0 <= this.b && d1 >= (-this.b) && d1 <= this.b && this.tracker.a(entityplayer);
+		// WindSpigot - with settings.max-tracked-players, another player is only
+		// shown within the viewer's distance to its Nth nearest player
+		double range = this.b;
+		if (this.tracker instanceof EntityPlayer && entityplayer.playerTrackRange < range) {
+			// hysteresis: a player already shown stays until well past the cutoff, so
+			// players moving around the Nth-nearest distance don't respawn every update
+			range = this.trackedPlayers.contains(entityplayer)
+					? Math.min(range, entityplayer.playerTrackRange * 1.5D + 2.0D)
+					: entityplayer.playerTrackRange;
+		}
+		return d0 >= (-range) && d0 <= range && d1 >= (-range) && d1 <= range && this.tracker.a(entityplayer);
 	}
 
 	protected boolean e(EntityPlayer entityplayer) { // IonSpigot - private -> protected

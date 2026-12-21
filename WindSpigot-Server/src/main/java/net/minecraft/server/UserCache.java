@@ -131,7 +131,7 @@ public class UserCache {
 		this.d.put(uuid, usercache_usercacheentry);
 		this.e.addFirst(gameprofile);
 		if (!org.spigotmc.SpigotConfig.saveUserCacheOnStopOnly)
-			this.c(); // Spigot - skip saving if disabled
+			this.saveLater(); // Spigot - skip saving if disabled // WindSpigot - off the main thread
 	}
 
 	public GameProfile getProfile(String s) {
@@ -160,7 +160,7 @@ public class UserCache {
 		}
 
 		if (!org.spigotmc.SpigotConfig.saveUserCacheOnStopOnly)
-			this.c(); // Spigot - skip saving if disabled
+			this.saveLater(); // Spigot - skip saving if disabled // WindSpigot - off the main thread
 		return usercache_usercacheentry == null ? null : usercache_usercacheentry.a();
 	}
 
@@ -219,7 +219,72 @@ public class UserCache {
 
 	}
 
+	// WindSpigot start - every login used to serialize and write the whole cache
+	// on the main thread (and reorder the deque, O(n^2)). Now: a cheap snapshot
+	// on the caller's thread, JSON and file write on one background thread, at
+	// most one pending write at a time. c() still saves synchronously (shutdown).
+	private static final java.util.concurrent.ExecutorService SAVE_EXECUTOR = java.util.concurrent.Executors
+			.newSingleThreadExecutor(r -> {
+				Thread t = new Thread(r, "WindSpigot UserCache Saver");
+				t.setDaemon(true);
+				return t;
+			});
+	private final java.util.concurrent.atomic.AtomicBoolean savePending = new java.util.concurrent.atomic.AtomicBoolean();
+	private volatile boolean saveDirty;
+
+	public void saveLater() {
+		this.saveDirty = true;
+		if (!this.savePending.compareAndSet(false, true)) {
+			return; // the pending write runs again if dirty
+		}
+		this.submitSave();
+	}
+
+	private void submitSave() {
+		this.saveDirty = false;
+		final List<UserCache.UserCacheEntry> snapshot = this.snapshot(org.spigotmc.SpigotConfig.userCacheCap);
+		SAVE_EXECUTOR.execute(() -> {
+			try {
+				this.write(this.b.toJson(snapshot));
+			} finally {
+				this.savePending.set(false);
+			}
+		});
+	}
+
+	/** Most recently used first, without reordering anything. */
+	private List<UserCache.UserCacheEntry> snapshot(int limit) {
+		ArrayList<UserCache.UserCacheEntry> list = new ArrayList<>(Math.min(limit, this.e.size()));
+		for (GameProfile profile : this.e) {
+			if (list.size() >= limit) {
+				break;
+			}
+			UserCache.UserCacheEntry entry = this.d.get(profile.getId());
+			if (entry != null) {
+				list.add(entry);
+			}
+		}
+		return list;
+	}
+
+	private synchronized void write(String s) {
+		BufferedWriter bufferedwriter = null;
+		try {
+			bufferedwriter = Files.newWriter(this.g, Charsets.UTF_8);
+			bufferedwriter.write(s);
+		} catch (IOException ignored) {
+		} finally {
+			IOUtils.closeQuietly(bufferedwriter);
+		}
+	}
+	// WindSpigot end
+
 	public void c() {
+		this.saveDirty = false;
+		this.write(this.b.toJson(this.snapshot(org.spigotmc.SpigotConfig.userCacheCap))); // WindSpigot
+	}
+
+	public void cOld() {
 		String s = this.b.toJson(this.a(org.spigotmc.SpigotConfig.userCacheCap));
 		BufferedWriter bufferedwriter = null;
 

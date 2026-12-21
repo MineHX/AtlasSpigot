@@ -1873,7 +1873,8 @@ public abstract class EntityLiving extends Entity {
 		List list = this.world.getEntitiesByAmount(this,
 				this.getBoundingBox().grow(0.20000000298023224D, 0.0D, 0.20000000298023224D),
 				input -> IEntitySelector.d.apply(input) && input != null && input.ae(),
-				world.spigotConfig.maxCollisionsPerEntity);
+				world.spigotConfig.maxCollisionsPerEntity,
+				this instanceof EntityHuman); // WindSpigot - a push between players is overwritten by the next movement packet
 		// IonSpigot end
 
 		if (this.ad() && !list.isEmpty()) { // Spigot: Add this.ad() condition

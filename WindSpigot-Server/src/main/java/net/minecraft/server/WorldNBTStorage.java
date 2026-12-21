@@ -199,15 +199,22 @@ public class WorldNBTStorage implements IDataManager, IPlayerFileData {
 			NBTTagCompound nbttagcompound = new NBTTagCompound();
 
 			entityhuman.e(nbttagcompound);
-			File file = new File(this.playerDir, entityhuman.getUniqueID().toString() + ".dat.tmp");
-			File file1 = new File(this.playerDir, entityhuman.getUniqueID().toString() + ".dat");
+			final File file = new File(this.playerDir, entityhuman.getUniqueID().toString() + ".dat.tmp");
+			final File file1 = new File(this.playerDir, entityhuman.getUniqueID().toString() + ".dat");
+			final String name = entityhuman.getName();
 
-			NBTCompressedStreamTools.a(nbttagcompound, (new FileOutputStream(file)));
-			if (file1.exists()) {
-				file1.delete();
-			}
-
-			file.renameTo(file1);
+			// WindSpigot - snapshot here, write on the player data IO thread
+			com.windpvp.windspigot.async.PlayerDataIO.savePlayerData(file1, nbttagcompound, () -> {
+				try {
+					NBTCompressedStreamTools.a(nbttagcompound, (new FileOutputStream(file)));
+					if (file1.exists()) {
+						file1.delete();
+					}
+					file.renameTo(file1);
+				} catch (Exception exception) {
+					WorldNBTStorage.a.warn("Failed to save player data for " + name);
+				}
+			});
 		} catch (Exception exception) {
 			WorldNBTStorage.a.warn("Failed to save player data for " + entityhuman.getName());
 		}
@@ -238,7 +245,10 @@ public class WorldNBTStorage implements IDataManager, IPlayerFileData {
 			}
 			// Spigot End
 
-			if (normalFile) { // Akarin - avoid double I/O operation
+			NBTTagCompound pending = com.windpvp.windspigot.async.PlayerDataIO.pendingPlayerData(file); // WindSpigot - newer than the file
+			if (pending != null) {
+				nbttagcompound = pending;
+			} else if (normalFile) { // Akarin - avoid double I/O operation
 				nbttagcompound = NBTCompressedStreamTools.a((new FileInputStream(file)));
 			}
 			// Spigot Start

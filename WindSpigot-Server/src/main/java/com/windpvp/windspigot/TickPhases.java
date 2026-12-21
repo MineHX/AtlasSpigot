@@ -70,6 +70,7 @@ public final class TickPhases {
 				sum[i] = 0;
 				max[i] = 0;
 			}
+			sb.append(" || ").append(MinecraftServer.getServer().outboundStats());
 			MinecraftServer.LOGGER.info(sb.toString());
 			ticks = 0;
 			tickSum = 0;

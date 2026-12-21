@@ -49,6 +49,9 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 	private int containerCounter;
 	public boolean g;
 	public int ping;
+	// WindSpigot - max-tracked-players: other players are tracked for this viewer only within this
+	// (box) distance, its distance to its Nth nearest player. Updated by the tracker.
+	public volatile double playerTrackRange = Double.MAX_VALUE;
 	public boolean viewingCredits;
 	public int playerMapX;
 	public int playerMapZ;

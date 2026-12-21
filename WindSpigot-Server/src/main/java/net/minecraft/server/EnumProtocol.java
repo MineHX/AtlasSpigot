@@ -249,6 +249,13 @@ public enum EnumProtocol {
 	}
 
 	public static EnumProtocol getProtocolForPacket(Packet<?> packet) {
-		return h.get(packet.getClass());
+		return PROTOCOL_BY_CLASS.get(packet.getClass()); // WindSpigot - was a HashMap<Class> lookup per packet sent
 	}
+
+	private static final ClassValue<EnumProtocol> PROTOCOL_BY_CLASS = new ClassValue<EnumProtocol>() {
+		@Override
+		protected EnumProtocol computeValue(Class<?> type) {
+			return h.get(type);
+		}
+	};
 }

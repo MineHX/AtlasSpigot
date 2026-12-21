@@ -60,11 +60,16 @@ public class ServerStatisticManager extends StatisticManager {
 		if (org.spigotmc.SpigotConfig.disableStatSaving) {
 			return; // Spigot
 		}
-		try {
-			FileUtils.writeStringToFile(this.d, a(this.a));
-		} catch (IOException ioexception) {
-			ServerStatisticManager.b.error("Couldn\'t save stats", ioexception);
-		}
+		// WindSpigot - serialize here, write on the player data IO thread
+		final String json = a(this.a);
+		final java.io.File target = this.d;
+		com.windpvp.windspigot.async.PlayerDataIO.run(() -> {
+			try {
+				FileUtils.writeStringToFile(target, json);
+			} catch (IOException ioexception) {
+				ServerStatisticManager.b.error("Couldn\'t save stats", ioexception);
+			}
+		});
 
 	}
 
