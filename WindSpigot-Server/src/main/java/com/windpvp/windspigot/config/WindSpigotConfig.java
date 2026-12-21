@@ -313,6 +313,14 @@ public class WindSpigotConfig {
         maxDisconnectsPerTick = getInt("settings.max-disconnects-per-tick", 50);
     }
 
+    // Main thread time per tick for completing logins (0 = no limit). The rest wait
+    // for the next ticks, so a burst of joins doesn't freeze the players online.
+    public static int maxLoginMillisPerTick;
+
+    private static void maxLoginMillisPerTick() {
+        maxLoginMillisPerTick = getInt("settings.max-login-millis-per-tick", 10);
+    }
+
     // Default "joined the game" / "left the game" chat messages. When off, the
     // join/quit events start with no message; a plugin can still set its own.
     public static boolean joinMessages;

@@ -116,6 +116,7 @@ public class ServerConnection {
 
 			this.getListeningChannels()
 					.add(((new ServerBootstrap().channel(channel))
+							.option(ChannelOption.SO_BACKLOG, 1024) // WindSpigot - join bursts overflowed the default
 							.childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, SERVER_WRITE_MARK)
 							.childHandler(new MinecraftPipeline(this)).group(a.get(), b.get()).localAddress(ip, port))
 									.bind().syncUninterruptibly());

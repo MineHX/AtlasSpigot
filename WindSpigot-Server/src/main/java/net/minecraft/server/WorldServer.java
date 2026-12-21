@@ -439,6 +439,7 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 		} else {
 			int i = 0;
 			int j = 0;
+			final int randomTickSpeed = this.getGameRules().c("randomTickSpeed"); // WindSpigot - once, not per chunk
 
 			// CraftBukkit start
 			// for (Iterator iterator1 = this.chunkTickList.iterator(); iterator1.hasNext();
@@ -455,12 +456,10 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 				int chunkX = World.keyToX(chunkCoord);
 				int chunkZ = World.keyToZ(chunkCoord);
 				// If unloaded, or in procedd of being unloaded, drop it
-				if ((!this.chunkProvider.isChunkLoaded(chunkX, chunkZ))
-						|| (this.chunkProviderServer.unloadQueue.contains(LongHash.toLong(chunkX, chunkZ)))) // TacoSpigot
-																												// -
-																												// invoke
-																												// LongHash
-																												// directly
+				// WindSpigot - one lookup instead of two, and the unload set is usually empty
+				Chunk chunk = this.chunkProviderServer.getChunkIfLoaded(chunkX, chunkZ);
+				if (chunk == null || (!this.chunkProviderServer.unloadQueue.isEmpty()
+						&& this.chunkProviderServer.unloadQueue.contains(LongHash.toLong(chunkX, chunkZ))))
 				{
 					iter.remove();
 					continue;
@@ -471,7 +470,6 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 				int l = chunkZ * 16;
 
 				this.methodProfiler.a("getChunk");
-				Chunk chunk = this.getChunkAt(chunkX, chunkZ);
 				// CraftBukkit end
 
 				this.a(k, l, chunk);
@@ -542,7 +540,6 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 				if (this.nachoSpigotConfig.doBlocksOperations) {
 					this.methodProfiler.c("tickBlocks");
 					timings.chunkTicksBlocks.startTiming(); // Spigot
-					int randomTickSpeed = this.getGameRules().c("randomTickSpeed");
 					if (randomTickSpeed > 0) {
 						for (ChunkSection section : chunk.getSections()) {
 							if (section != null && section.shouldTick()) {

@@ -5,7 +5,6 @@ import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
 // CraftBukkit start
-import java.util.Queue;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import org.apache.logging.log4j.LogManager;
@@ -21,18 +20,11 @@ public class PlayerChunkMap {
 	private final WorldServer world;
 	private final List<EntityPlayer> managedPlayers = Lists.newArrayList();
 	private final LongHashMap<PlayerChunkMap.PlayerChunk> d = new LongHashMap<>();
-	private final Queue<PlayerChunkMap.PlayerChunk> e = new java.util.concurrent.ConcurrentLinkedQueue<>(); // updatingChunks
-																											// //
-																											// CraftBukkit
-																											// ArrayList
-																											// ->
-																											// ConcurrentLinkedQueue
-	private final Queue<PlayerChunkMap.PlayerChunk> f = new java.util.concurrent.ConcurrentLinkedQueue<>(); // visibleChunks
-																											// //
-																											// CraftBukkit
-																											// ArrayList
-																											// ->
-																											// ConcurrentLinkedQueue
+	// WindSpigot - linked hash sets: remove() on the old queues scanned every visible
+	// chunk of the world, for every chunk a player left. Loops below never iterate
+	// them live, so adding while flushing is still safe.
+	private final it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<PlayerChunkMap.PlayerChunk> e = new it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<>(); // updatingChunks
+	private final it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<PlayerChunkMap.PlayerChunk> f = new it.unimi.dsi.fastutil.objects.ReferenceLinkedOpenHashSet<>(); // visibleChunks
 	private int g;
 	private long h;
 	private final int[][] i = new int[][] { { 1, 0 }, { 0, 1 }, { -1, 0 }, { 0, -1 } };
@@ -56,17 +48,15 @@ public class PlayerChunkMap {
 			this.h = i;
 			// Nacho - or just use an enhanced for loop here :shrug: // CraftBukkit start -
 			// Use iterator
-			for (PlayerChunk playerChunk : this.f) {
+			for (PlayerChunk playerChunk : this.f.toArray(new PlayerChunk[0])) {
 				chunk = playerChunk;
 				chunk.b();
 				chunk.a();
 			}
 		} else {
-			java.util.Iterator<PlayerChunkMap.PlayerChunk> iterator = this.e.iterator();
-			while (iterator.hasNext()) {
-				chunk = iterator.next();
+			while (!this.e.isEmpty()) {
+				chunk = this.e.removeFirst();
 				chunk.b();
-				iterator.remove();
 				// CraftBukkit end
 			}
 		}
@@ -159,8 +149,10 @@ public class PlayerChunkMap {
 	}
 
 	public void b(EntityPlayer entityplayer) {
-		// Nacho - no need for an ArrayList if the contents aren't modified
-		ImmutableList<ChunkCoordIntPair> arraylist = ImmutableList.copyOf(entityplayer.chunkCoordIntPairQueue);
+		if (entityplayer.chunkCoordIntPairQueue.isEmpty()) {
+			return; // WindSpigot - nothing to reorder
+		}
+		java.util.Set<ChunkCoordIntPair> arraylist = new java.util.HashSet<>(entityplayer.chunkCoordIntPairQueue); // WindSpigot - was a list
 		int i = 0;
 		int j = entityplayer.viewDistance; // PaperSpigot - Player view distance API
 		int k = (int) entityplayer.locX >> 4;

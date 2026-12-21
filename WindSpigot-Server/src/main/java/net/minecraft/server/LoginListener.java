@@ -64,7 +64,12 @@ public class LoginListener implements PacketLoginInListener, IUpdatePlayerListBo
 	@Override
 	public void c() {
 		if (this.g == LoginListener.EnumProtocolState.READY_TO_ACCEPT) {
+			if (!claimLogin()) {
+				return; // WindSpigot - this tick's login time is used up; next tick
+			}
+			long start = System.nanoTime();
 			this.b();
+			loginNanos += System.nanoTime() - start;
 		} else if (this.g == LoginListener.EnumProtocolState.e) {
 			EntityPlayer entityplayer = this.server.getPlayerList().a(this.i.getId());
 
@@ -80,6 +85,27 @@ public class LoginListener implements PacketLoginInListener, IUpdatePlayerListBo
 		}
 
 	}
+
+	// WindSpigot start - spread a burst of joins over several ticks. Main thread only.
+	private static final int MIN_LOGINS_PER_TICK = 2;
+	private static int loginTick = -1;
+	private static int loginsThisTick;
+	private static long loginNanos;
+
+	private static boolean claimLogin() {
+		if (loginTick != MinecraftServer.currentTick) {
+			loginTick = MinecraftServer.currentTick;
+			loginsThisTick = 0;
+			loginNanos = 0L;
+		}
+		int budget = com.windpvp.windspigot.config.WindSpigotConfig.maxLoginMillisPerTick;
+		if (budget > 0 && loginsThisTick >= MIN_LOGINS_PER_TICK && loginNanos >= budget * 1_000_000L) {
+			return false;
+		}
+		loginsThisTick++;
+		return true;
+	}
+	// WindSpigot end
 
 	public void disconnect(String s) {
 		if (s == null) {

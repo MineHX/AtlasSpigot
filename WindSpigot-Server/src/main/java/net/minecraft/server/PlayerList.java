@@ -441,6 +441,9 @@ public abstract class PlayerList {
 		PacketPlayOutPlayerInfo packet = new PacketPlayOutPlayerInfo(
 				PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, entityplayer);
 
+		// WindSpigot - the joining player gets the tab list in packets of up to 100
+		// entries (skins make an entry about 1 KB) instead of one packet per player
+		List<EntityPlayer> visible = new ArrayList<>(Math.min(100, this.players.size()));
 		for (int i = 0; i < this.players.size(); ++i) {
 			EntityPlayer entityplayer1 = this.players.get(i);
 
@@ -452,8 +455,16 @@ public abstract class PlayerList {
 				continue;
 			}
 
+			visible.add(entityplayer1);
+			if (visible.size() == 100) {
+				entityplayer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
+						PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, visible));
+				visible.clear();
+			}
+		}
+		if (!visible.isEmpty()) {
 			entityplayer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
-					PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, new EntityPlayer[] { entityplayer1 }));
+					PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, visible));
 		}
 		// CraftBukkit end
 

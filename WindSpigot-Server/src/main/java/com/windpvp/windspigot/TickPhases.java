@@ -27,6 +27,7 @@ public final class TickPhases {
 	private static final long[] cur = new long[NAMES.length];
 	private static long tickStart, cpuStart, last, tickSum, tickMax;
 	private static int ticks;
+	private static long windowWall, windowCpu;
 
 	private TickPhases() {
 	}
@@ -86,6 +87,13 @@ public final class TickPhases {
 				sum[i] = 0;
 				max[i] = 0;
 			}
+			// includes packet handling between ticks, which the tick time does not
+			long cpu = THREADS.getCurrentThreadCpuTime();
+			if (windowWall != 0) {
+				sb.append(" || main thread ").append(100 * (cpu - windowCpu) / Math.max(1, now - windowWall)).append("% busy");
+			}
+			windowWall = now;
+			windowCpu = cpu;
 			sb.append(" || ").append(MinecraftServer.getServer().outboundStats());
 			MinecraftServer.LOGGER.info(sb.toString());
 			ticks = 0;

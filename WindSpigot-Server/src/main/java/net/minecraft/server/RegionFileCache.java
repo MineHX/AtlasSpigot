@@ -7,11 +7,12 @@ import java.io.IOException;
 import java.util.Iterator;
 import java.util.Map;
 
-import com.google.common.collect.Maps;
 
 public class RegionFileCache {
 
-	public static final Map<File, RegionFile> a = Maps.newHashMap(); // Spigot - private -> public
+	// WindSpigot - least recently used first (access order)
+	public static final Map<File, RegionFile> a = new java.util.LinkedHashMap<>(16, 0.75F, true); // Spigot - private -> public
+	private static final int MAX_OPEN = 256;
 
 	// PaperSpigot start
 	public static synchronized RegionFile a(File file, int i, int j) {
@@ -34,8 +35,17 @@ public class RegionFileCache {
 				file1.mkdirs();
 			}
 
-			if (RegionFileCache.a.size() >= 256) {
-				a();
+			// WindSpigot - close only the least recently used file. Closing all of them
+			// also closed the one the File IO thread was writing to: that save was lost.
+			if (RegionFileCache.a.size() >= MAX_OPEN) {
+				Iterator<RegionFile> eldest = RegionFileCache.a.values().iterator();
+				RegionFile unused = eldest.next();
+				eldest.remove();
+				try {
+					unused.c();
+				} catch (IOException ioexception) {
+					ioexception.printStackTrace();
+				}
 			}
 
 			RegionFile regionfile1 = new RegionFile(file2);

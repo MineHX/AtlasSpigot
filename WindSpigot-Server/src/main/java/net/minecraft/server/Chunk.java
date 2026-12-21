@@ -176,6 +176,10 @@ public class Chunk {
 		this(world, i, j);
 		short short0 = 256;
 		boolean flag = !world.worldProvider.o();
+		// WindSpigot - neighbouring blocks are mostly the same state: look its id up once per run
+		IBlockData lastState = null;
+		boolean lastAir = true;
+		char lastId = 0;
 
 		for (int k = 0; k < 16; ++k) {
 			for (int l = 0; l < 16; ++l) {
@@ -183,16 +187,26 @@ public class Chunk {
 					int j1 = k * short0 * 16 | l * short0 | i1;
 					IBlockData iblockdata = chunksnapshot.a(j1);
 
-					if (iblockdata.getBlock().getMaterial() != Material.AIR) {
+					if (iblockdata != lastState) {
+						lastState = iblockdata;
+						lastAir = iblockdata.getBlock().getMaterial() == Material.AIR;
+						lastId = (char) Block.d.b(iblockdata);
+					}
+					if (!lastAir) {
 						int k1 = i1 >> 4;
 
 						if (this.sections[k1] == null) {
 							this.sections[k1] = new ChunkSection(k1 << 4, flag);
 						}
 
-						this.sections[k1].setType(k, i1 & 15, l, iblockdata);
+						this.sections[k1].getIdArray()[(i1 & 15) << 8 | l << 4 | k] = lastId;
 					}
 				}
+			}
+		}
+		for (ChunkSection section : this.sections) {
+			if (section != null) {
+				section.recalcBlockCounts();
 			}
 		}
 
@@ -228,6 +242,8 @@ public class Chunk {
 		int i = this.g();
 
 		this.t = Integer.MAX_VALUE;
+		// WindSpigot - a chunk still being created has no viewers to notify
+		boolean notify = this.world.chunkProvider != null && this.world.chunkProvider.isChunkLoaded(this.locX, this.locZ);
 
 		for (int j = 0; j < 16; ++j) {
 			int k = 0;
@@ -266,7 +282,8 @@ public class Chunk {
 
 								if (chunksection != null) {
 									chunksection.a(j, i1 & 15, k, l);
-									this.world.n(new BlockPosition((this.locX << 4) + j, i1, (this.locZ << 4) + k));
+									if (notify)
+										this.world.n(new BlockPosition((this.locX << 4) + j, i1, (this.locZ << 4) + k));
 								}
 							}
 
