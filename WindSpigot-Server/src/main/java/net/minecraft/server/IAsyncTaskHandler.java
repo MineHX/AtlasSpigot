@@ -29,7 +29,7 @@ public abstract class IAsyncTaskHandler<R extends Runnable> {
     protected abstract boolean shouldRun(final R task);
 
     public boolean isMainThread() {
-        return Thread.currentThread() == this.aM();
+        return Thread.currentThread() == this.aM() || com.windpvp.windspigot.world.ParallelWorlds.isWorldThread(); // WindSpigot
     } // Poor name, just to maintain compatibility
 
     protected abstract Thread aM(); // Poor name, just to maintain compatibility

@@ -30,6 +30,12 @@ public class WorldTicker implements Runnable {
 	// This is mostly copied code from world ticking
 	@Override
 	public void run() {
+		tickWorld();
+		tickTracker();
+	}
+
+	/** Blocks and entities. May run on a worker, see {@link ParallelWorlds}. */
+	void tickWorld() {
 		// this.methodProfiler.a(worldserver.getWorldData().getName());
 		// this.methodProfiler.a("tick");
 		CrashReport crashreport;
@@ -69,6 +75,9 @@ public class WorldTicker implements Runnable {
 			throw new ReportedException(crashreport);
 		}
 
+	}
+
+	void tickTracker() {
         worldserver.timings.tracker.startTiming(); // Spigot
 		// this.methodProfiler.b();
 		// this.methodProfiler.a("tracker");

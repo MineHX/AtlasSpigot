@@ -57,7 +57,7 @@ public class FileIOThread implements Runnable {
 
 	}
 
-	public void a(IAsyncChunkSaver iasyncchunksaver) {
+	public synchronized void a(IAsyncChunkSaver iasyncchunksaver) {
 		if (!this.b.contains(iasyncchunksaver)) {
 			++this.c;
 			this.b.add(iasyncchunksaver);

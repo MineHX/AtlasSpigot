@@ -106,6 +106,7 @@ public final class CraftScoreboardManager implements ScoreboardManager {
 	// CraftBukkit method
 	public Collection<ScoreboardScore> getScoreboardScores(IScoreboardCriteria criteria, String name,
 			Collection<ScoreboardScore> collection) {
+		synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
 		for (CraftScoreboard scoreboard : scoreboards) {
 			Scoreboard board = scoreboard.board;
 			for (ScoreboardObjective objective : (Iterable<ScoreboardObjective>) board
@@ -113,13 +114,16 @@ public final class CraftScoreboardManager implements ScoreboardManager {
 				collection.add(board.getPlayerScoreForObjective(name, objective));
 			}
 		}
+		}
 		return collection;
 	}
 
 	// CraftBukkit method
 	public void updateAllScoresForList(IScoreboardCriteria criteria, String name, List<EntityPlayer> of) {
-		for (ScoreboardScore score : getScoreboardScores(criteria, name, new ArrayList<ScoreboardScore>())) {
-			score.updateForList((List) of);
+		synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
+			for (ScoreboardScore score : getScoreboardScores(criteria, name, new ArrayList<ScoreboardScore>())) {
+				score.updateForList((List) of);
+			}
 		}
 	}
 }

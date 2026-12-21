@@ -1097,6 +1097,29 @@ public abstract class World implements IBlockAccess {
 		return this.I < 4;
 	}
 
+	// WindSpigot start - a Block is one object shared by every world, and blocks that
+	// are not full cubes store the bounds of the position being looked at in it
+	private MovingObjectPosition rayTraceBlock(Block block, BlockPosition position, Vec3D from, Vec3D to) {
+		if (com.windpvp.windspigot.world.ParallelWorlds.isActive() && !block.d()) {
+			synchronized (block) {
+				return block.a(this, position, from, to);
+			}
+		}
+		return block.a(this, position, from, to);
+	}
+
+	private void collectCubes(Block block, BlockPosition position, IBlockData data, AxisAlignedBB box,
+			List<AxisAlignedBB> list, Entity entity) {
+		if (com.windpvp.windspigot.world.ParallelWorlds.isActive() && !block.d()) {
+			synchronized (block) {
+				block.a(this, position, data, box, list, entity);
+			}
+			return;
+		}
+		block.a(this, position, data, box, list, entity);
+	}
+	// WindSpigot end
+
 	public MovingObjectPosition rayTrace(Vec3D vec3d, Vec3D vec3d1) {
 		return this.rayTrace(vec3d, vec3d1, false, false, false);
 	}
@@ -1123,7 +1146,7 @@ public abstract class World implements IBlockAccess {
 				Block block = iblockdata.getBlock();
 
 				if ((!flag1 || block.a(this, blockposition, iblockdata) != null) && block.a(iblockdata, flag)) {
-					MovingObjectPosition movingobjectposition = block.a(this, blockposition, vec3d, vec3d1);
+					MovingObjectPosition movingobjectposition = rayTraceBlock(block, blockposition, vec3d, vec3d1); // WindSpigot
 
 					if (movingobjectposition != null) {
 						return movingobjectposition;
@@ -1226,7 +1249,7 @@ public abstract class World implements IBlockAccess {
 
 					if (!flag1 || block1.a(this, blockposition, iblockdata1) != null) {
 						if (block1.a(iblockdata1, flag)) {
-							MovingObjectPosition movingobjectposition2 = block1.a(this, blockposition, vec3d, vec3d1);
+							MovingObjectPosition movingobjectposition2 = rayTraceBlock(block1, blockposition, vec3d, vec3d1); // WindSpigot
 
 							if (movingobjectposition2 != null) {
 								return movingobjectposition2;
@@ -1578,7 +1601,7 @@ public abstract class World implements IBlockAccess {
 										arraylist.add(aabb);
 									}
 								} else {
-									b.a(this, new BlockPosition(x, y, z), block, axisalignedbb, arraylist, entity);
+									collectCubes(b, new BlockPosition(x, y, z), block, axisalignedbb, arraylist, entity); // WindSpigot
 								}
 								// PaperSpigot end
 							}
@@ -1670,8 +1693,8 @@ public abstract class World implements IBlockAccess {
 							iblockdata = Blocks.BEDROCK.getBlockData();
 						}
 
-						iblockdata.getBlock().a(this, blockposition_mutableblockposition, iblockdata, axisalignedbb,
-								arraylist, (Entity) null);
+						collectCubes(iblockdata.getBlock(), blockposition_mutableblockposition, iblockdata, axisalignedbb,
+								arraylist, (Entity) null); // WindSpigot
 					}
 				}
 			}

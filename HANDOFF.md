@@ -33,12 +33,12 @@ Read this first if you are picking this work up from another agent.
 
 | # | Phase | Status |
 |---|-------|--------|
-| 1 | Fix bugs the bots found (knockback NaN, ghost players, dead `isPrimaryThread` check, atomic entity IDs) | see log below |
-| 2 | Measurement: per-phase tick timings, 4 bot scenarios (queue join, mass leave, SOTW fight, practice arenas), baseline | |
-| 3 | Cheap main-thread wins: batch quit/player-list updates, async player-data IO, cap chunk sends per tick, bigger accept backlog, one shared core-sized pool, tracker inside tick | |
-| 4 | Parallel world ticking (world = region): owner thread per world, global phase for shared state, packet routing to owning world, world-change handoff, region/entity scheduler API | |
-| 5 | Grid regions inside one world (practice arenas pasted into fixed squares) | |
-| 6 | SOTW single hot spot: off-main movement/combat packet handling, cut O(n²) tracker/packet volume | |
+| 1 | Fix bugs the bots found (knockback NaN, ghost players, dead `isPrimaryThread` check, atomic entity IDs) | done |
+| 2 | Measurement: per-phase tick timings, 4 bot scenarios (queue join, mass leave, SOTW fight, practice arenas), baseline | done |
+| 3 | Cheap main-thread wins: batch quit/player-list updates, async player-data IO, cap chunk sends per tick, bigger accept backlog, one shared core-sized pool, tracker inside tick | done |
+| 4 | Parallel world ticking (world = region): owner thread per world, global phase for shared state, packet routing to owning world, world-change handoff, region/entity scheduler API | built, `settings.parallel-worlds`, **off by default: no measurable gain** (see log) |
+| 5 | Grid regions inside one world (practice arenas pasted into fixed squares) | not started; expected to hit the same limit as phase 4 |
+| 6 | SOTW single hot spot: off-main movement/combat packet handling, cut O(n²) tracker/packet volume | partly done: respawn, spawn packets, packet volume. Movement/combat still on the main thread (profile says little to gain) |
 
 ## Repos and tools
 
@@ -156,3 +156,49 @@ Notes:
 
 Worst tick in the leave window, 1,000 bots, messages on unless noted: first leave after boot 53 ms (48.7 and, messages off, 54 on the two builds before), warm 33 ms (82 on the build before). Steady-state backlog at 1,000 drains to 0 within the tick interval (was ~1 M packets).
 Join batches of 60 still cost 100-290 ms in one tick (phase `connections`).
+
+### Logins, tab list, chunks (commits 74d7923, f107487)
+- `settings.max-login-millis-per-tick` (default 10, 0 = no limit, at least 2 logins per tick).
+- The joiner gets the tab list in packets of up to 100 entries. `SO_BACKLOG` 1024.
+- `RegionFileCache` evicts only the least recently used file at 256. It used to close all of them, which lost in-flight saves ("Stream Closed").
+- `ChunkRegionLoader`: pending saves are written oldest first and dropped only once on disk. Shutdown after an arena run went from 45+ s to 3-25 s.
+- **Memory per loaded chunk was the practice limit, not CPU.** 1,000 players in 500 arenas filled a 4 GB heap: ZGC stalls gave 6-9 s ticks and 150-290 bots failed to join. `ObjectMapList` creates its index on first add (~3 KB per chunk) and the cached chunk packet is a `SoftReference` (~12 KB per chunk). All 1,000 join now.
+- `ActivationRange`: skipped in player-only worlds; with few other entities it checks those against the players instead of scanning chunks.
+
+### Phase 4: parallel worlds (off by default)
+- `world/ParallelWorlds.java`. Only worlds with just players, items and projectiles, `block-operations: false`, `disable-thunder`, `disable-ice-and-snow`; other worlds tick one by one. World changes, respawns and kicks from inside a tick wait until all worlds are done. Sync events still reach plugins one at a time.
+- 1,000 players, 8 worlds: world + entities 4.3-4.4 ms one by one, 4.7-5.4 ms in parallel on 4 cores; no gain on 8 cores either (bots shared that PC, so noisy). A probe showed ~1.6 ms of CPU inside a 3-5 ms phase: workers wait for a core behind the network threads.
+- Raising worker priority made it worse (tracker 2-3 to 4-5 ms). Don't.
+- Known gap: cactus damage uses a static, so with this on a hit in another world could be reported as cactus.
+- The tracker's flush loop walked every online player once per world; now only that world's.
+
+### Phase 6: respawn and spawn packets
+- Respawns were 23% of the main thread in the 300 fight, tracker visibility checks 22%, movement only 17%.
+- Respawn, world change and disconnect no longer send an unload packet per chunk (441 at view distance 10); `PacketPlayOutRespawn` makes the client drop them. `PlayerChunkMap.removePlayer(player, false)`.
+- `EntityPlayer.chunkCoordIntPairQueue` is a `LinkedHashSet` (was a linked list, searched end to end). **NMS plugins that use the field as a `List` will break.**
+- Entities in newly sent chunks are shown by the tracker's workers (`EntityPlayer.newlySentChunks`, `AsyncEntityTracker.takeArrivals`), same tick, instead of the main thread.
+- `EntityPlayer.chunkToLong` shifted an int by 32 (does nothing); fixed.
+- Checked with `respawn.py`: join, death, teleport and quit send the right chunks, spawns and destroys in order.
+
+Results (4 cores, 4 GB, median / p95 / max over the last 10 s):
+
+| scenario | before phase 6 | after |
+|---|---|---|
+| 300 fighting, one spot | 4.1 / 12.4 / 20.8 ms | 2.9 / 12.0 / 25.0 and 3.1 / 11.8 / 26.5 ms |
+| 1,000 walking, one spot (same build, old path by switch, back to back) | 14.5 / 25.7 / 33.6 ms | 12.2 / 21.7 / 36.1 ms |
+| 1,000 fighting, 500 arenas | 7.5-12.3 / 22-50 / 29-98 ms | 9.3 / 25.1 / 141 ms |
+
+- Mass leave, 1,000 at once: worst logged ticks 104 and 124 ms (33-82 ms earlier the same day; the PC was also slower by then: the crowd median with the old path went from 8.8 to 14.5 ms).
+- **The owner's target (300 fighting, every tick under 15 ms) is not met**: the average is under 5 ms, but p95 is ~12 ms and the worst ticks are 20-27 ms.
+- 1,000 joining one crowd: p95 5-11 s, up to 19 s for the last ones, and one run ended with 990 of 1,000 in. Not explained yet; the login budget and backpressure are the first things to check.
+
+### Practice preset
+`block-operations: false` (nacho.yml, `world-settings.default`; the server never writes this file, create it), `disable-thunder`, `disable-ice-and-snow`, `disable-mood-sounds: true` (paper.yml), `view-distance: 5`, `chunks-per-tick: 0` (spigot.yml), mob spawning off.
+
+### Load-test scripts
+Copies in `../mc-bot-go/windspigot-loadtest` (paths inside point at the original scratch folder; adjust). `run.sh <name> <arenas> <worlds> <jfr 0|1> <bot args>` boots, runs one scenario, stops and prints a summary; env `VIEW`, `PRACTICE=1`, `PAR=true`, `JFR_AT`, `SPARK_AT`. `incl.sh <file.jfr>` gives inclusive cost per method. `arena/` is the test-only arena plugin.
+
+### Next
+1. The 20-27 ms worst ticks in the 300 fight. Phases that spike: `tracker`, `connections` (joins), `world`.
+2. Slow joins into a 1,000-player crowd.
+3. Tracker cost in a 1,000-player crowd (~10 ms); `max-tracked-players: 100` is the setting for SOTW.

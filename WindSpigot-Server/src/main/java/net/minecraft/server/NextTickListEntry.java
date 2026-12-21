@@ -2,7 +2,7 @@ package net.minecraft.server;
 
 public class NextTickListEntry implements Comparable<NextTickListEntry> {
 
-	private static long d;
+	private static final java.util.concurrent.atomic.AtomicLong d = new java.util.concurrent.atomic.AtomicLong(); // WindSpigot - worlds may tick in parallel
 	private final Block e;
 	public final BlockPosition a;
 	public long b;
@@ -10,7 +10,7 @@ public class NextTickListEntry implements Comparable<NextTickListEntry> {
 	private long f;
 
 	public NextTickListEntry(BlockPosition blockposition, Block block) {
-		this.f = (NextTickListEntry.d++);
+		this.f = NextTickListEntry.d.getAndIncrement();
 		this.a = blockposition;
 		this.e = block;
 	}

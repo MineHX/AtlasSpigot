@@ -14,14 +14,6 @@ import com.google.common.collect.Maps;
 public class EnchantmentManager {
 
 	private static final Random a = new Random();
-	private static final EnchantmentManager.EnchantmentModifierProtection b = new EnchantmentManager.EnchantmentModifierProtection(
-			null);
-	private static final EnchantmentManager.EnchantmentModifierDamage c = new EnchantmentManager.EnchantmentModifierDamage(
-			null);
-	private static final EnchantmentManager.EnchantmentModifierThorns d = new EnchantmentManager.EnchantmentModifierThorns(
-			null);
-	private static final EnchantmentManager.EnchantmentModifierArthropods e = new EnchantmentManager.EnchantmentModifierArthropods(
-			null);
 
 	public static int getEnchantmentLevel(int i, ItemStack itemstack) {
 		if (itemstack != null) {
@@ -133,61 +125,69 @@ public class EnchantmentManager {
 	}
 
 	public static int a(ItemStack[] aitemstack, DamageSource damagesource) {
-		EnchantmentManager.b.a = 0;
-		EnchantmentManager.b.b = damagesource;
-		a(EnchantmentManager.b, aitemstack);
-		if (EnchantmentManager.b.a > 25) {
-			EnchantmentManager.b.a = 25;
-		} else if (EnchantmentManager.b.a < 0) {
-			EnchantmentManager.b.a = 0;
+		// WindSpigot - was one shared static, unsafe once worlds tick in parallel
+		EnchantmentModifierProtection modifierProtection = new EnchantmentModifierProtection();
+		modifierProtection.a = 0;
+		modifierProtection.b = damagesource;
+		a(modifierProtection, aitemstack);
+		if (modifierProtection.a > 25) {
+			modifierProtection.a = 25;
+		} else if (modifierProtection.a < 0) {
+			modifierProtection.a = 0;
 		}
 
 		// KigPaper start
-		EnchantmentManager.b.b = null;
+		modifierProtection.b = null;
 		// KigPaper end
 
-		return (EnchantmentManager.b.a + 1 >> 1) + EnchantmentManager.a.nextInt((EnchantmentManager.b.a >> 1) + 1);
+		return (modifierProtection.a + 1 >> 1) + EnchantmentManager.a.nextInt((modifierProtection.a >> 1) + 1);
 	}
 
 	public static float a(ItemStack itemstack, EnumMonsterType enummonstertype) {
-		EnchantmentManager.c.a = 0.0F;
-		EnchantmentManager.c.b = enummonstertype;
-		a(EnchantmentManager.c, itemstack);
-		return EnchantmentManager.c.a;
+		// WindSpigot - was one shared static, unsafe once worlds tick in parallel
+		EnchantmentModifierDamage modifierDamage = new EnchantmentModifierDamage();
+		modifierDamage.a = 0.0F;
+		modifierDamage.b = enummonstertype;
+		a(modifierDamage, itemstack);
+		return modifierDamage.a;
 	}
 
 	public static void a(EntityLiving entityliving, Entity entity) {
-		EnchantmentManager.d.b = entity;
-		EnchantmentManager.d.a = entityliving;
+		// WindSpigot - was one shared static, unsafe once worlds tick in parallel
+		EnchantmentModifierThorns modifierThorns = new EnchantmentModifierThorns();
+		modifierThorns.b = entity;
+		modifierThorns.a = entityliving;
 		if (entityliving != null) {
-			a(EnchantmentManager.d, entityliving.getEquipment());
+			a(modifierThorns, entityliving.getEquipment());
 		}
 
 		if (entity instanceof EntityHuman) {
-			a(EnchantmentManager.d, entityliving.bA());
+			a(modifierThorns, entityliving.bA());
 		}
 
 		// KigPaper start
-		EnchantmentManager.d.a = null;
-		EnchantmentManager.d.b = null;
+		modifierThorns.a = null;
+		modifierThorns.b = null;
 		// KigPaper end
 
 	}
 
 	public static void b(EntityLiving entityliving, Entity entity) {
-		EnchantmentManager.e.a = entityliving;
-		EnchantmentManager.e.b = entity;
+		// WindSpigot - was one shared static, unsafe once worlds tick in parallel
+		EnchantmentModifierArthropods modifierArthropods = new EnchantmentModifierArthropods();
+		modifierArthropods.a = entityliving;
+		modifierArthropods.b = entity;
 		if (entityliving != null) {
-			a(EnchantmentManager.e, entityliving.getEquipment());
+			a(modifierArthropods, entityliving.getEquipment());
 		}
 
 		if (entityliving instanceof EntityHuman) {
-			a(EnchantmentManager.e, entityliving.bA());
+			a(modifierArthropods, entityliving.bA());
 		}
 
 		// KigPaper start
-		EnchantmentManager.e.a = null;
-		EnchantmentManager.e.b = null;
+		modifierArthropods.a = null;
+		modifierArthropods.b = null;
 		// KigPaper end
 
 	}

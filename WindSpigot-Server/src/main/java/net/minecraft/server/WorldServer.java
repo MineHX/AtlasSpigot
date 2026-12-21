@@ -419,6 +419,10 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 		 */
 	}
 
+	public boolean hasPendingBlockTicks() {
+		return !this.M.isEmpty();
+	}
+
 	@Override
 	protected void h() {
 		super.h();

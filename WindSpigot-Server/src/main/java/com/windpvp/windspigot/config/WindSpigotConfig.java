@@ -112,6 +112,7 @@ public class WindSpigotConfig {
 
 		c.addComment("settings.async", "Configuration for asynchronous things.");
 		c.addComment("settings.pearl-passthrough", "Configuration for ender pearls passing through certain blocks. (Credits to FlamePaper)");
+		c.addComment("settings.parallel-worlds", "Tick worlds at the same time on several cores. For practice servers with many arena worlds. Only used for worlds that hold just players, items and projectiles, with block-operations: false (nacho.yml), disable-thunder and disable-ice-and-snow (paper.yml). Plugins must not change another world from inside an event.");
 		c.addComment("settings.join-messages", "Broadcast the default \"joined the game\" message. Plugins can still set their own message when this is false.");
 		c.addComment("settings.leave-messages", "Broadcast the default \"left the game\" message. Plugins can still set their own message when this is false.");
 		c.addComment("settings.command", "Configuration for WindSpigot's commands");
@@ -347,6 +348,13 @@ public class WindSpigotConfig {
     private static void workerThreads() {
         int n = getInt("settings.worker-threads", 0);
         workerThreads = n > 0 ? n : Runtime.getRuntime().availableProcessors();
+    }
+
+    // WindSpigot - tick worlds at the same time, see ParallelWorlds
+    public static boolean parallelWorlds;
+
+    private static void parallelWorlds() {
+        parallelWorlds = getBoolean("settings.parallel-worlds", false);
     }
 
     private static void debugTickPhases() {

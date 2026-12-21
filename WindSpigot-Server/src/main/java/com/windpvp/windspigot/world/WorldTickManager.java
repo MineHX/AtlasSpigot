@@ -27,6 +27,10 @@ public class WorldTickManager {
         MinecraftServer.getServer().server.getScheduler().mainThreadHeartbeat(MinecraftServer.getServer().at());
         SpigotTimings.bukkitSchedulerTimer.stopTiming(); // Spigot
 	        
+		// WindSpigot - settings.parallel-worlds
+		if (ParallelWorlds.tick(MinecraftServer.getServer().worlds)) {
+			return;
+		}
 		for (int i = 0; i < MinecraftServer.getServer().worlds.size(); i++) {
 			WorldServer world = MinecraftServer.getServer().worlds.get(i);
 			world.ticker.run();

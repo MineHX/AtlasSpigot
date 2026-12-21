@@ -197,6 +197,16 @@ public class PlayerChunkMap {
 	}
 
 	public void removePlayer(EntityPlayer entityplayer) {
+		this.removePlayer(entityplayer, true);
+	}
+
+	/**
+	 * WindSpigot - with sendUnloads false the client is not told to drop each chunk (441
+	 * packets at view distance 10): on a respawn or world change it drops its whole
+	 * world anyway, and on a disconnect nobody is listening.
+	 */
+	public void removePlayer(EntityPlayer entityplayer, boolean sendUnloads) {
+		entityplayer.newlySentChunks = null;
 		int i = (int) entityplayer.d >> 4;
 		int j = (int) entityplayer.e >> 4;
 
@@ -207,9 +217,12 @@ public class PlayerChunkMap {
 				PlayerChunkMap.PlayerChunk chunk = this.a(k, l, false);
 
 				if (chunk != null) {
-					chunk.b(entityplayer);
+					chunk.b(entityplayer, sendUnloads);
 				}
 			}
+		}
+		if (!sendUnloads) {
+			entityplayer.chunkCoordIntPairQueue.clear();
 		}
 
 		this.managedPlayers.remove(entityplayer);
@@ -265,7 +278,10 @@ public class PlayerChunkMap {
 					this.a(pair.x, pair.z, true).a(entityplayer);
 				}
 				if (j1 > 1 || j1 < -1 || k1 > 1 || k1 < -1) {
-					entityplayer.chunkCoordIntPairQueue.sort(new ChunkCoordComparator(entityplayer));
+					List<ChunkCoordIntPair> sorted = new java.util.ArrayList<>(entityplayer.chunkCoordIntPairQueue);
+					sorted.sort(new ChunkCoordComparator(entityplayer));
+					entityplayer.chunkCoordIntPairQueue.clear();
+					entityplayer.chunkCoordIntPairQueue.addAll(sorted);
 				}
 				// CraftBukkit end
 			}
@@ -398,6 +414,10 @@ public class PlayerChunkMap {
 		}
 
 		public void b(EntityPlayer entityplayer) {
+			this.b(entityplayer, true);
+		}
+
+		private void b(EntityPlayer entityplayer, boolean sendUnload) {
 			if (this.b.contains(entityplayer)) {
 				// CraftBukkit start - If we haven't loaded yet don't load the chunk just so we
 				// can clean it up
@@ -420,7 +440,7 @@ public class PlayerChunkMap {
 				// CraftBukkit end
 				Chunk chunk = PlayerChunkMap.this.world.getChunkAt(this.location.x, this.location.z);
 
-				if (chunk.isReady()) {
+				if (sendUnload && chunk.isReady()) {
 					entityplayer.playerConnection.sendPacket(new PacketPlayOutMapChunk(chunk, true, 0));
 				}
 

@@ -33,10 +33,6 @@ import net.minecraft.server.World;
 
 public class ActivationRange {
 
-	static AxisAlignedBB maxBB = AxisAlignedBB.a(0, 0, 0, 0, 0, 0);
-	static AxisAlignedBB miscBB = AxisAlignedBB.a(0, 0, 0, 0, 0, 0);
-	static AxisAlignedBB animalBB = AxisAlignedBB.a(0, 0, 0, 0, 0, 0);
-	static AxisAlignedBB monsterBB = AxisAlignedBB.a(0, 0, 0, 0, 0, 0);
 
 	/**
 	 * Initializes an entities type on construction to specify what group this
@@ -99,13 +95,24 @@ public class ActivationRange {
 		maxRange = Math.max(maxRange, miscActivationRange);
 		maxRange = Math.min((world.spigotConfig.viewDistance << 4) - 8, maxRange);
 
+		// WindSpigot start - a few dropped items among many players: check those against
+		// the players instead of scanning every chunk around every player
+		final List<Entity> entities = world.entityList;
+		if (entities.size() - world.players.size() <= FEW_ENTITIES) {
+			activateFew(entities, world.players, monsterActivationRange, animalActivationRange, miscActivationRange,
+					maxRange);
+			SpigotTimings.entityActivationCheckTimer.stopTiming();
+			return;
+		}
+		// WindSpigot end
+
 		for (Entity player : (List<Entity>) (List) world.players) {
 
 			player.activatedTick = MinecraftServer.currentTick;
-			maxBB = player.getBoundingBox().grow(maxRange, 256, maxRange);
-			miscBB = player.getBoundingBox().grow(miscActivationRange, 256, miscActivationRange);
-			animalBB = player.getBoundingBox().grow(animalActivationRange, 256, animalActivationRange);
-			monsterBB = player.getBoundingBox().grow(monsterActivationRange, 256, monsterActivationRange);
+			final AxisAlignedBB maxBB = player.getBoundingBox().grow(maxRange, 256, maxRange);
+			final AxisAlignedBB miscBB = player.getBoundingBox().grow(miscActivationRange, 256, miscActivationRange);
+			final AxisAlignedBB animalBB = player.getBoundingBox().grow(animalActivationRange, 256, animalActivationRange);
+			final AxisAlignedBB monsterBB = player.getBoundingBox().grow(monsterActivationRange, 256, monsterActivationRange);
 
 			int i = MathHelper.floor(maxBB.a / 16.0D);
 			int j = MathHelper.floor(maxBB.d / 16.0D);
@@ -116,7 +123,7 @@ public class ActivationRange {
 				for (int j1 = k; j1 <= l; ++j1) {
 					Chunk chunk = world.getChunkIfLoaded(i1, j1);
 					if (chunk != null) {
-						activateChunkEntities(chunk);
+						activateChunkEntities(chunk, miscBB, animalBB, monsterBB);
 					}
 				}
 			}
@@ -124,12 +131,44 @@ public class ActivationRange {
 		SpigotTimings.entityActivationCheckTimer.stopTiming();
 	}
 
+	// WindSpigot start
+	private static final int FEW_ENTITIES = 128;
+
+	private static void activateFew(List<Entity> entities, List<EntityHuman> players, int monster, int animal, int misc,
+			int maxRange) {
+		final int tick = MinecraftServer.currentTick;
+		for (int i = 0, size = entities.size(); i < size; i++) {
+			Entity entity = entities.get(i);
+			if (tick <= entity.activatedTick) {
+				continue;
+			}
+			if (entity instanceof EntityHuman) {
+				entity.activatedTick = tick;
+				continue;
+			}
+			// the chunk scan only reaches entities in chunks within maxRange
+			final int range = entity.defaultActivationState ? maxRange
+					: entity.activationType == 1 ? monster : entity.activationType == 2 ? animal : misc;
+			final AxisAlignedBB box = entity.getBoundingBox();
+			for (int p = 0, count = players.size(); p < count; p++) {
+				final AxisAlignedBB near = players.get(p).getBoundingBox();
+				if (box.d > near.a - range && box.a < near.d + range && box.f > near.c - range
+						&& box.c < near.f + range && box.e > near.b - 256 && box.b < near.e + 256) {
+					entity.activatedTick = tick;
+					break;
+				}
+			}
+		}
+	}
+	// WindSpigot end
+
 	/**
 	 * Checks for the activation state of all entities in this chunk.
 	 *
 	 * @param chunk
 	 */
-	private static void activateChunkEntities(Chunk chunk) {
+	private static void activateChunkEntities(Chunk chunk, AxisAlignedBB miscBB, AxisAlignedBB animalBB,
+			AxisAlignedBB monsterBB) {
 		for (List<Entity> slice : chunk.entitySlices) {
 			for (Entity entity : slice) {
 				if (MinecraftServer.currentTick > entity.activatedTick) {

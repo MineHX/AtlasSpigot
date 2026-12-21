@@ -147,8 +147,11 @@ public class EntityArrow extends Entity implements IProjectile {
 		Block block = iblockdata.getBlock();
 
 		if (block.getMaterial() != Material.AIR) {
-			block.updateShape(this.world, blockposition);
-			AxisAlignedBB axisalignedbb = block.a(this.world, blockposition, iblockdata);
+			AxisAlignedBB axisalignedbb;
+			synchronized (block) { // WindSpigot - shared bounds, see World#rayTraceBlock
+				block.updateShape(this.world, blockposition);
+				axisalignedbb = block.a(this.world, blockposition, iblockdata);
+			}
 
 			if (axisalignedbb != null && axisalignedbb.a(new Vec3D(this.locX, this.locY, this.locZ))) {
 				this.inGround = true;

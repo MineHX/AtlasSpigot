@@ -1805,7 +1805,7 @@ public final class CraftServer implements Server {
 
 	@Override
 	public boolean isPrimaryThread() {
-		return Thread.currentThread() == console.primaryThread;
+		return Thread.currentThread() == console.primaryThread || com.windpvp.windspigot.world.ParallelWorlds.isWorldThread(); // WindSpigot
 	}
 
 	@Override

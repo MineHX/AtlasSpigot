@@ -34,7 +34,11 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 	public final PlayerInteractManager playerInteractManager;
 	public double d;
 	public double e;
-	public final List<ChunkCoordIntPair> chunkCoordIntPairQueue = Lists.newLinkedList();
+	// WindSpigot - ordered set: the linked list was searched end to end for every chunk
+	// removed and for every entity shown to the player
+	public final java.util.LinkedHashSet<ChunkCoordIntPair> chunkCoordIntPairQueue = new java.util.LinkedHashSet<>();
+	/** WindSpigot - chunks sent this tick; the tracker's workers show the entities in them. Null when none. */
+	public LongOpenHashSet newlySentChunks;
 	// public final List<Integer> removeQueue = Lists.newLinkedList();
 	private final ServerStatisticManager bK;
 	private float bL = Float.MIN_VALUE;
@@ -205,8 +209,9 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 				new PacketPlayOutCombatEvent(this.bs(), PacketPlayOutCombatEvent.EnumCombatEventType.END_COMBAT));
 	}
 
-	private long chunkToLong(int chunkX, int chunkZ) {
-		return (chunkX << 32L) + chunkZ - -2147483648L;
+	public static long chunkToLong(int chunkX, int chunkZ) {
+		// WindSpigot - was an int shift by 32, which does nothing: chunks with equal x + z collided
+		return ((long) chunkX << 32) | (chunkZ & 0xFFFFFFFFL);
 	}
 
 	@Override
@@ -304,6 +309,15 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 					chunkPosSet.add(this.chunkToLong(newChunk.locX, newChunk.locZ));
 				}
 
+				// WindSpigot - building spawn packets for everyone in a crowd took a fifth of
+				// the main thread; the tracker does it on its workers later this tick
+				if (this.u().getTracker() instanceof com.windpvp.windspigot.async.entitytracker.AsyncEntityTracker) {
+					if (this.newlySentChunks == null) {
+						this.newlySentChunks = chunkPosSet;
+					} else {
+						this.newlySentChunks.addAll(chunkPosSet);
+					}
+				} else
 				for (EntityTrackerEntry entitytrackerentry : this.u().getTracker().c) {
 					if (entitytrackerentry.tracker != this && chunkPosSet.contains(this.chunkToLong(entitytrackerentry.tracker.ae, entitytrackerentry.tracker.ag))) {
 						entitytrackerentry.updatePlayer(this);
@@ -377,8 +391,10 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 				while (iterator.hasNext()) {
 					ScoreboardObjective scoreboardobjective = (ScoreboardObjective) iterator.next();
 
-					this.getScoreboard().getPlayerScoreForObjective(this.getName(), scoreboardobjective)
-							.updateForList(Arrays.asList(new EntityHuman[] { this }));
+					synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
+						this.getScoreboard().getPlayerScoreForObjective(this.getName(), scoreboardobjective)
+								.updateForList(Arrays.asList(new EntityHuman[] { this }));
+					}
 				}
 				// CraftBukkit - Update ALL the scores!
 				this.world.getServer().getScoreboardManager().updateAllScoresForList(IScoreboardCriteria.g,
@@ -515,7 +531,7 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 				.getScoreboardScores(IScoreboardCriteria.d, this.getName(), new java.util.ArrayList<ScoreboardScore>());
 
 		for (ScoreboardScore o : collection) {
-			o.incrementScore(); // CraftBukkit - Use our scores instead
+			synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { o.incrementScore(); } // CraftBukkit - Use our scores instead
 		}
 
 		EntityLiving entityliving = this.bt();
@@ -576,6 +592,14 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 
 	@Override
 	public void c(int i) {
+		// WindSpigot - not while other worlds are ticking
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> {
+			if (!this.dead) {
+				this.c(i);
+			}
+		})) {
+			return;
+		}
 		// PaperSpigot start - Allow configurable end portal credits
 		boolean endPortal = this.dimension == 1 && i == 1;
 		if (endPortal) {
@@ -945,7 +969,9 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 			while (iterator.hasNext()) {
 				ScoreboardObjective scoreboardobjective = (ScoreboardObjective) iterator.next();
 
-				this.getScoreboard().getPlayerScoreForObjective(this.getName(), scoreboardobjective).addScore(i);
+				synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
+					this.getScoreboard().getPlayerScoreForObjective(this.getName(), scoreboardobjective).addScore(i);
+				}
 			}
 
 			if (this.bK.e()) {
@@ -964,7 +990,9 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 			while (iterator.hasNext()) {
 				ScoreboardObjective scoreboardobjective = (ScoreboardObjective) iterator.next();
 
-				this.getScoreboard().getPlayerScoreForObjective(this.getName(), scoreboardobjective).setScore(0);
+				synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
+					this.getScoreboard().getPlayerScoreForObjective(this.getName(), scoreboardobjective).setScore(0);
+				}
 			}
 
 			if (this.bK.e()) {

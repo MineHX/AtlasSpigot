@@ -375,6 +375,10 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
 			return;
 		}
 
+		// WindSpigot - the player list is shared, not while other worlds are ticking
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> kickPlayer(message))) {
+			return;
+		}
 		getHandle().playerConnection.disconnect(message == null ? "" : message);
 	}
 
@@ -651,7 +655,16 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
 		if (fromWorld == toWorld) {
 			entity.playerConnection.teleport(to);
 		} else {
-			server.getHandle().moveToWorld(entity, toWorld.dimension, true, to, true);
+			// WindSpigot - not while other worlds are ticking
+			final Location target = to;
+			final Runnable move = () -> server.getHandle().moveToWorld(entity, toWorld.dimension, true, target, true);
+			if (!com.windpvp.windspigot.world.ParallelWorlds.later(() -> {
+				if (isOnline()) {
+					move.run();
+				}
+			})) {
+				move.run();
+			}
 		}
 		return true;
 	}
@@ -1628,7 +1641,9 @@ public class CraftPlayer extends CraftHumanEntity implements Player {
 		@Override
 		public void respawn() {
 			if (getHealth() <= 0 && isOnline()) {
-				server.getServer().getPlayerList().moveToWorld(getHandle(), 0, false);
+				if (!com.windpvp.windspigot.world.ParallelWorlds.later(this::respawn)) { // WindSpigot
+					server.getServer().getPlayerList().moveToWorld(getHandle(), 0, false);
+				}
 			}
 		}
 

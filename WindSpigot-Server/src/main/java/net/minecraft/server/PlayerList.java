@@ -564,7 +564,7 @@ public abstract class PlayerList {
 			PlayerList.f.error("Could not remove " + entityplayer.getName() + " from its world on disconnect", t);
 		}
 		try {
-			worldserver.getPlayerChunkMap().removePlayer(entityplayer);
+			worldserver.getPlayerChunkMap().removePlayer(entityplayer, false); // WindSpigot - the connection is gone
 		} catch (Throwable t) {
 			PlayerList.f.error("Could not remove " + entityplayer.getName() + " from the chunk map on disconnect", t);
 		}
@@ -726,7 +726,7 @@ public abstract class PlayerList {
 			boolean avoidSuffocation) {
 		entityplayer.u().getTracker().untrackPlayer(entityplayer);
 		// entityplayer.u().getTracker().untrackEntity(entityplayer); // CraftBukkit
-		entityplayer.u().getPlayerChunkMap().removePlayer(entityplayer);
+		entityplayer.u().getPlayerChunkMap().removePlayer(entityplayer, false); // WindSpigot - PacketPlayOutRespawn below drops the client's chunks
 		this.players.remove(entityplayer);
 		this.playersByName.remove(entityplayer.getName()); // Spigot
 		this.server.getWorldServer(entityplayer.dimension).removeEntity(entityplayer);

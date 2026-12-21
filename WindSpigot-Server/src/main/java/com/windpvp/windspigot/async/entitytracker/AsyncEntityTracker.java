@@ -1,5 +1,9 @@
 package com.windpvp.windspigot.async.entitytracker;
 
+import java.util.ArrayList;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongIterator;
 import com.google.common.util.concurrent.ThreadFactoryBuilder;
 import com.windpvp.windspigot.async.AsyncUtil;
 import com.windpvp.windspigot.async.WorkerPool;
@@ -26,10 +30,55 @@ public class AsyncEntityTracker extends EntityTracker {
 		// WindSpigot - shared worker pool, main thread helps, chunks claimed dynamically
 		updateTrackRanges();
 		final IndexedLinkedHashSet<EntityTrackerEntry> entries = (IndexedLinkedHashSet<EntityTrackerEntry>) c;
-		WorkerPool.get().run(entries.size(), 8, index -> entries.get(index).update(0));
-		for (EntityPlayer player : MinecraftServer.getServer().getPlayerList().players) {
-			player.playerConnection.sendQueuedPackets();
+		final Long2ObjectOpenHashMap<ArrayList<EntityPlayer>> arrivals = takeArrivals();
+		WorkerPool.get().run(entries.size(), 8, index -> {
+			EntityTrackerEntry entry = entries.get(index);
+			if (arrivals != null) {
+				ArrayList<EntityPlayer> viewers = arrivals.get(EntityPlayer.chunkToLong(entry.tracker.ae, entry.tracker.ag));
+				if (viewers != null) {
+					for (int i = 0, size = viewers.size(); i < size; i++) {
+						entry.updatePlayer(viewers.get(i), 0, false);
+					}
+				}
+			}
+			entry.update(0);
+		});
+		// WindSpigot - this world's players only: walking every online player here, once
+		// per world, grew with players * worlds
+		final java.util.List<EntityHuman> players = this.worldServer.players;
+		for (int i = 0, size = players.size(); i < size; i++) {
+			EntityHuman human = players.get(i);
+			if (human instanceof EntityPlayer && ((EntityPlayer) human).playerConnection != null) {
+				((EntityPlayer) human).playerConnection.sendQueuedPackets();
+			}
 		}
+	}
+
+	/**
+	 * Players who were sent chunks this tick and must be shown the entities in them, by
+	 * chunk: one lookup per entity however many players are walking. Null when none.
+	 */
+	private Long2ObjectOpenHashMap<ArrayList<EntityPlayer>> takeArrivals() {
+		Long2ObjectOpenHashMap<ArrayList<EntityPlayer>> byChunk = null;
+		for (EntityHuman human : this.worldServer.players) {
+			if (!(human instanceof EntityPlayer) || ((EntityPlayer) human).newlySentChunks == null) {
+				continue;
+			}
+			EntityPlayer viewer = (EntityPlayer) human;
+			if (byChunk == null) {
+				byChunk = new Long2ObjectOpenHashMap<>();
+			}
+			for (LongIterator it = viewer.newlySentChunks.iterator(); it.hasNext();) {
+				long chunk = it.nextLong();
+				ArrayList<EntityPlayer> viewers = byChunk.get(chunk);
+				if (viewers == null) {
+					byChunk.put(chunk, viewers = new ArrayList<>());
+				}
+				viewers.add(viewer);
+			}
+			viewer.newlySentChunks = null;
+		}
+		return byChunk;
 	}
 
 	// WindSpigot start - max-tracked-players

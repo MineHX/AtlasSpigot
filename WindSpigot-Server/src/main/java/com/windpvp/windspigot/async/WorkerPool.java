@@ -37,6 +37,11 @@ public final class WorkerPool {
 		return pool;
 	}
 
+	/** True on one of the pool's own threads. */
+	public static boolean isWorker() {
+		return Thread.currentThread() instanceof Worker;
+	}
+
 	private static final long SPIN_NANOS = 200_000L; // 0.2ms
 
 	private final Worker[] workers;
@@ -48,6 +53,8 @@ public final class WorkerPool {
 			Worker w = new Worker(i + 1);
 			w.setName("WindSpigot Worker #" + (i + 1));
 			w.setDaemon(true);
+			// default priority on purpose: raised, they took cores from the main thread and
+			// the tracker got slower (2-3 ms to 4-5 ms, 1,000 players on 4 cores)
 			this.workers[i] = w;
 			w.start();
 		}

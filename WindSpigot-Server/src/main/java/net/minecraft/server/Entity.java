@@ -2272,6 +2272,14 @@ public abstract class Entity implements ICommandListener {
 	}
 
 	public void teleportTo(Location exit, boolean portal) {
+		// WindSpigot - not while other worlds are ticking
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> {
+			if (!this.dead) {
+				this.teleportTo(exit, portal);
+			}
+		})) {
+			return;
+		}
 		final WorldServer worldserver = ((CraftWorld) getBukkitEntity().getLocation().getWorld()).getHandle();
 		final WorldServer worldserver1 = ((CraftWorld) exit.getWorld()).getHandle();
 		int i = worldserver1.dimension;

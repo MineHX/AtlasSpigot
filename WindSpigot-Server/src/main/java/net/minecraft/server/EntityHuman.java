@@ -545,7 +545,9 @@ public abstract class EntityHuman extends EntityLiving {
 		while (iterator.hasNext()) {
 			ScoreboardScore scoreboardscore = (ScoreboardScore) iterator.next(); // CraftBukkit - Use our scores instead
 
-			scoreboardscore.incrementScore();
+			synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
+				scoreboardscore.incrementScore();
+			}
 		}
 
 	}
@@ -561,10 +563,10 @@ public abstract class EntityHuman extends EntityLiving {
 
 				while (iterator.hasNext()) {
 					ScoreboardObjective scoreboardobjective = (ScoreboardObjective) iterator.next();
-					ScoreboardScore scoreboardscore = this.getScoreboard().getPlayerScoreForObjective(entity.getName(),
-							scoreboardobjective);
-
-					scoreboardscore.incrementScore();
+					synchronized (com.windpvp.windspigot.world.ParallelWorlds.scoreboardLock()) { // WindSpigot
+						this.getScoreboard().getPlayerScoreForObjective(entity.getName(), scoreboardobjective)
+								.incrementScore();
+					}
 				}
 			}
 		}
