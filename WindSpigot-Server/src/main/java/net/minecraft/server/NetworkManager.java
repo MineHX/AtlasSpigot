@@ -570,9 +570,9 @@ public class NetworkManager extends SimpleChannelInboundHandler<Packet> {
 			final GenericFutureListener<? extends Future<? super Void>>[] listeners) {
 		final EnumProtocol enumprotocol = EnumProtocol.getProtocolForPacket(packet);
 		final EnumProtocol enumprotocol1 = this.channel.attr(NetworkManager.ATTRIBUTE_PROTOCOL).get();
-		if (enumprotocol1 != enumprotocol) {
-			this.channel.config().setAutoRead(false);
-		}
+		// WindSpigot - no setAutoRead(false) here on a protocol change. Called off the
+		// event loop it raced with setProtocol's setAutoRead(true), and netty could end
+		// up never reading the connection again: "Timed out" 30 seconds after login.
 		if (this.channel.eventLoop().inEventLoop()) {
 			if (enumprotocol != enumprotocol1) {
 				this.setProtocol(enumprotocol);

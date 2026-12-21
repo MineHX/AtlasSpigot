@@ -7,7 +7,9 @@ import net.minecraft.server.MinecraftServer;
 /**
  * Per-phase tick timing for load tests (settings.debug-tick-phases). Every 200
  * ticks logs, for each phase of the main tick, the average and the maximum in
- * milliseconds, plus the whole tick. Main thread only.
+ * milliseconds, plus the whole tick. A tick over {@link #SLOW_NANOS} is also
+ * logged by itself, with the CPU time the main thread got: far less CPU than
+ * wall time means it was waiting (GC stall, lock, no free core). Main thread only.
  */
 public final class TickPhases {
 
@@ -16,11 +18,14 @@ public final class TickPhases {
 	private static final String[] NAMES = { "tasks", "world", "entities", "tracker", "flush", "connections",
 			"players", "other", "wake" };
 	private static final int WINDOW = 200;
+	private static final long SLOW_NANOS = 100_000_000L;
+	private static final java.lang.management.ThreadMXBean THREADS = java.lang.management.ManagementFactory
+			.getThreadMXBean();
 
 	private static final long[] sum = new long[NAMES.length];
 	private static final long[] max = new long[NAMES.length];
 	private static final long[] cur = new long[NAMES.length];
-	private static long tickStart, last, tickSum, tickMax;
+	private static long tickStart, cpuStart, last, tickSum, tickMax;
 	private static int ticks;
 
 	private TickPhases() {
@@ -30,6 +35,7 @@ public final class TickPhases {
 		if (!WindSpigotConfig.debugTickPhases) {
 			return;
 		}
+		cpuStart = THREADS.getCurrentThreadCpuTime();
 		tickStart = last = System.nanoTime();
 	}
 
@@ -50,6 +56,16 @@ public final class TickPhases {
 		long now = System.nanoTime();
 		cur[OTHER] += now - last;
 		long total = now - tickStart;
+		if (total > SLOW_NANOS) {
+			StringBuilder sb = new StringBuilder("[slow-tick] ").append(fmt(total)).append(" ms, main thread CPU ")
+					.append(fmt(THREADS.getCurrentThreadCpuTime() - cpuStart)).append(", online ")
+					.append(MinecraftServer.getServer().getPlayerList().getPlayerCount());
+			for (int i = 0; i < NAMES.length; i++) {
+				sb.append(" | ").append(NAMES[i]).append(' ').append(fmt(cur[i]));
+			}
+			sb.append(" || ").append(MinecraftServer.getServer().outboundStats());
+			MinecraftServer.LOGGER.info(sb.toString());
+		}
 		for (int i = 0; i < cur.length; i++) {
 			sum[i] += cur[i];
 			if (cur[i] > max[i]) {

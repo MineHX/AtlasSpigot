@@ -137,6 +137,10 @@ public class ServerConnection {
 
 	}
 
+	// WindSpigot - main thread time per tick for handling disconnects, after the first few
+	private static final long DISCONNECT_BUDGET_NANOS = 10_000_000L;
+	private static final int MIN_DISCONNECTS_PER_TICK = 5;
+
 	public void c() {
 		synchronized (this.getConnectedChannels()) {
 			// Spigot Start
@@ -151,6 +155,9 @@ public class ServerConnection {
 			Iterator<NetworkManager> iterator = this.h.iterator();
 			// WindSpigot - spread mass disconnects (proxy restart, everyone leaving at
 			// once) over several ticks instead of doing them all in one
+			// The count cap alone is not enough: on a busy machine 50 of them took 100-200 ms.
+			long disconnectNanos = 0L;
+			int disconnectsDone = 0;
 			int disconnectsLeft = com.windpvp.windspigot.config.WindSpigotConfig.maxDisconnectsPerTick > 0
 					? com.windpvp.windspigot.config.WindSpigotConfig.maxDisconnectsPerTick : Integer.MAX_VALUE;
 
@@ -166,12 +173,16 @@ public class ServerConnection {
 							continue;
 						}
 						// Spigot End
-						if (disconnectsLeft <= 0) {
+						if (disconnectsLeft <= 0 || (com.windpvp.windspigot.config.WindSpigotConfig.maxDisconnectsPerTick > 0
+								&& disconnectsDone >= MIN_DISCONNECTS_PER_TICK && disconnectNanos >= DISCONNECT_BUDGET_NANOS)) {
 							continue; // next tick
 						}
 						disconnectsLeft--;
+						disconnectsDone++;
+						long disconnectStart = System.nanoTime();
 						iterator.remove();
 						networkmanager.l();
+						disconnectNanos += System.nanoTime() - disconnectStart;
 					} else {
 						try {
 							networkmanager.tick();

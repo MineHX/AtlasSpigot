@@ -2663,7 +2663,10 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 	// FalchusSpigot start - queue-able packets
 	public void writePacketLazily(Packet<?> packet) {
 		if (packet == null) return;
-		networkManager.fastNetworkManager.writePacketLazily(packet);
+		// WindSpigot - same queue as every other play packet. Writing straight to the
+		// channel cost one network task and wakeup per packet, skipped backpressure,
+		// and let a destroy overtake a spawn that was still queued.
+		networkManager.queueBatched(packet);
 	}
 
 	public void queuePacket(Packet<?> packet, int trackerThread) {

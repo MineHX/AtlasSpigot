@@ -112,6 +112,8 @@ public class WindSpigotConfig {
 
 		c.addComment("settings.async", "Configuration for asynchronous things.");
 		c.addComment("settings.pearl-passthrough", "Configuration for ender pearls passing through certain blocks. (Credits to FlamePaper)");
+		c.addComment("settings.join-messages", "Broadcast the default \"joined the game\" message. Plugins can still set their own message when this is false.");
+		c.addComment("settings.leave-messages", "Broadcast the default \"left the game\" message. Plugins can still set their own message when this is false.");
 		c.addComment("settings.command", "Configuration for WindSpigot's commands");
 		c.addComment("settings.async.entity-tracking.enable", "Enables multithreaded entity tracking");
 		c.addComment("settings.async.entity-tracking.threads", "The amount of threads used for async entity tracking per world, increase or decrease this based on your server load.");
@@ -309,6 +311,16 @@ public class WindSpigotConfig {
 
     private static void maxDisconnectsPerTick() {
         maxDisconnectsPerTick = getInt("settings.max-disconnects-per-tick", 50);
+    }
+
+    // Default "joined the game" / "left the game" chat messages. When off, the
+    // join/quit events start with no message; a plugin can still set its own.
+    public static boolean joinMessages;
+    public static boolean leaveMessages;
+
+    private static void joinLeaveMessages() {
+        joinMessages = getBoolean("settings.join-messages", true);
+        leaveMessages = getBoolean("settings.leave-messages", true);
     }
 
     // WindSpigot - threads (including the main thread) in the shared worker pool

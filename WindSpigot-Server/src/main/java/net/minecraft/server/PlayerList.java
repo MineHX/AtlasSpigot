@@ -261,6 +261,10 @@ public abstract class PlayerList {
 
 		// chatmessage.getChatModifier().setColor(EnumChatFormat.YELLOW);
 		// this.sendMessage(chatmessage);
+		// WindSpigot - no default message when disabled; plugins can still set one in the event
+		if (!com.windpvp.windspigot.config.WindSpigotConfig.joinMessages) {
+			joinMessage = null;
+		}
 		this.onPlayerJoin(entityplayer, joinMessage);
 		// CraftBukkit end
 		worldserver = server.getWorldServer(entityplayer.dimension); // CraftBukkit - Update in case join event changed
@@ -521,7 +525,9 @@ public abstract class PlayerList {
 
 		Player bukkit = cserver.getPlayer(entityplayer); // KigPaper
 		PlayerQuitEvent playerQuitEvent = new PlayerQuitEvent(bukkit,
-				"\u00A7e" + entityplayer.getName() + " left the game.");
+				// WindSpigot - no default message when disabled; plugins can still set one in the event
+				com.windpvp.windspigot.config.WindSpigotConfig.leaveMessages
+						? "\u00A7e" + entityplayer.getName() + " left the game." : null);
 		cserver.getPluginManager().callEvent(playerQuitEvent);
 		entityplayer.getBukkitEntity().disconnect(playerQuitEvent.getQuitMessage());
 		// CraftBukkit end

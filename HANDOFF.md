@@ -145,3 +145,14 @@ Results:
 Notes:
 - The bots read slowly when 1,000 run on 12 cores, so the drop counters run high in the crowd test. Real clients drain faster.
 - Quit messages are still one chat packet per leaver per player (`PlayerConnection.a`). HCF/practice plugins usually clear them; if not, a 1,000-player leave sends ~1 M chat packets (spread over the ticks by `max-disconnects-per-tick`).
+
+### Mass leave, part 2: the remaining freeze, join/leave message toggles, login read race
+- **`settings.join-messages` / `settings.leave-messages`** (default true): when false the join/quit events start with a null message; a plugin can still set one.
+- The first leave after a boot still had a ~290 ms tick (731 ms once). It was GC: heap at 4,092 of 4,096 MB, main thread got 15 ms of CPU in that tick. The source: `PlayerConnection.writePacketLazily` (entity destroy, tab list) bypassed the outbound queue: one event-loop task per packet, no backpressure, and a destroy could overtake a queued spawn. It now uses `queueBatched`.
+- Disconnects also have a 10 ms per-tick time budget (at least 5 per tick) on top of `max-disconnects-per-tick`.
+- `UserCache.saveLater` writes at most once per 5 s (it serialized the whole cache per login).
+- **"Timed out" 30 s after login** (up to 4 in 1,000 joins, older than this work): `dispatchPacket` called `setAutoRead(false)` off the event loop, racing `setProtocol`'s `setAutoRead(true)`; netty could stop reading the connection for good. Reproduced in isolation (39 of 159 connections stuck, 0 of 8,000 without the call). Removed.
+- `[slow-tick]` debug line for every tick over 100 ms, with the main thread's CPU time (CPU far below wall = waiting: GC, locks, no core).
+
+Worst tick in the leave window, 1,000 bots, messages on unless noted: first leave after boot 53 ms (48.7 and, messages off, 54 on the two builds before), warm 33 ms (82 on the build before). Steady-state backlog at 1,000 drains to 0 within the tick interval (was ~1 M packets).
+Join batches of 60 still cost 100-290 ms in one tick (phase `connections`).

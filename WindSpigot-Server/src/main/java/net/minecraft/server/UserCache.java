@@ -43,7 +43,7 @@ public class UserCache {
 
 	public static final SimpleDateFormat a = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z");
 	private final Map<String, UserCache.UserCacheEntry> c = Maps.newHashMap();
-	private final Map<UUID, UserCache.UserCacheEntry> d = Maps.newHashMap();
+	private final Map<UUID, UserCache.UserCacheEntry> d = new java.util.concurrent.ConcurrentHashMap<>(); // WindSpigot - the saver thread reads it
 	private final java.util.Deque<GameProfile> e = new java.util.concurrent.LinkedBlockingDeque<GameProfile>(); // CraftBukkit
 	private final MinecraftServer f;
 	protected final Gson b;
@@ -171,12 +171,18 @@ public class UserCache {
 	}
 
 	public GameProfile a(UUID uuid) {
+		if (uuid == null) {
+			return null;
+		}
 		UserCache.UserCacheEntry usercache_usercacheentry = this.d.get(uuid);
 
 		return usercache_usercacheentry == null ? null : usercache_usercacheentry.a();
 	}
 
 	private UserCache.UserCacheEntry b(UUID uuid) {
+		if (uuid == null) {
+			return null;
+		}
 		UserCache.UserCacheEntry usercache_usercacheentry = this.d.get(uuid);
 
 		if (usercache_usercacheentry != null) {
@@ -220,36 +226,26 @@ public class UserCache {
 	}
 
 	// WindSpigot start - every login used to serialize and write the whole cache
-	// on the main thread (and reorder the deque, O(n^2)). Now: a cheap snapshot
-	// on the caller's thread, JSON and file write on one background thread, at
-	// most one pending write at a time. c() still saves synchronously (shutdown).
-	private static final java.util.concurrent.ExecutorService SAVE_EXECUTOR = java.util.concurrent.Executors
-			.newSingleThreadExecutor(r -> {
+	// on the main thread (and reorder the deque, O(n^2)). Now one background
+	// write covers every change of the last few seconds. c() still saves
+	// synchronously (shutdown).
+	private static final long SAVE_DELAY_SECONDS = 5L;
+	private static final java.util.concurrent.ScheduledExecutorService SAVE_EXECUTOR = java.util.concurrent.Executors
+			.newSingleThreadScheduledExecutor(r -> {
 				Thread t = new Thread(r, "WindSpigot UserCache Saver");
 				t.setDaemon(true);
 				return t;
 			});
 	private final java.util.concurrent.atomic.AtomicBoolean savePending = new java.util.concurrent.atomic.AtomicBoolean();
-	private volatile boolean saveDirty;
 
 	public void saveLater() {
-		this.saveDirty = true;
 		if (!this.savePending.compareAndSet(false, true)) {
-			return; // the pending write runs again if dirty
+			return; // the scheduled write will include this change
 		}
-		this.submitSave();
-	}
-
-	private void submitSave() {
-		this.saveDirty = false;
-		final List<UserCache.UserCacheEntry> snapshot = this.snapshot(org.spigotmc.SpigotConfig.userCacheCap);
-		SAVE_EXECUTOR.execute(() -> {
-			try {
-				this.write(this.b.toJson(snapshot));
-			} finally {
-				this.savePending.set(false);
-			}
-		});
+		SAVE_EXECUTOR.schedule(() -> {
+			this.savePending.set(false); // before the snapshot: later changes schedule a new write
+			this.c();
+		}, SAVE_DELAY_SECONDS, java.util.concurrent.TimeUnit.SECONDS);
 	}
 
 	/** Most recently used first, without reordering anything. */
@@ -279,8 +275,7 @@ public class UserCache {
 	}
 	// WindSpigot end
 
-	public void c() {
-		this.saveDirty = false;
+	public synchronized void c() { // WindSpigot - the shared date format is not thread safe
 		this.write(this.b.toJson(this.snapshot(org.spigotmc.SpigotConfig.userCacheCap))); // WindSpigot
 	}
 
