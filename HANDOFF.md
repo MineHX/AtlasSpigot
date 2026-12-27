@@ -1,4 +1,4 @@
-# HANDOFF — WindSpigot performance / multithreading fork
+# HANDOFF — AtlasSpigot (fork of WindSpigot) performance / multithreading fork
 
 Read this first if you are picking this work up from another agent.
 
@@ -24,6 +24,9 @@ Read this first if you are picking this work up from another agent.
 
 ## Rules
 
+- **Commits and PRs carry only the owner's name.** No AI co-author or "generated with" lines.
+- Rebranded from WindSpigot on 2026-12-26. Keep `// WindSpigot` markers on their patches (credit); mark new changes `// AtlasSpigot`. Config is `atlas.yml` (imported from `windspigot.yml` on first start), classes are in `com.minehx.atlas`.
+
 - **Everything stays local.** Never push, never open PRs, never publish. Local
   commits on branch `perf/multithread` (one per phase/step) are fine.
 - **Each load test should take about 1 minute.**
@@ -44,7 +47,7 @@ Read this first if you are picking this work up from another agent.
 ## Repos and tools
 
 - **Server:** this repo. Build: `mvn -q -B -DskipTests package` →
-  `WindSpigot-Server/target/WindSpigot.jar`. Java 25 + Maven 3.9 installed.
+  `AtlasSpigot-Server/target/AtlasSpigot.jar`. Java 25 + Maven 3.9 installed.
 - **Bots:** `../mc-bot-go` (`cmd/loadtest18`, `bot/v1_8`) on top of a
   hand-written 1.8.8 packet table in `../mc-protocol-go/legacy/v1_8_8`
   (the code generator there cannot do 1.8.8). `mc-bot-go/go.mod` has a local
@@ -55,10 +58,10 @@ Read this first if you are picking this work up from another agent.
     `-fight` (bots hit only other bots, by UUID), `-duration`, `-procs`
     (default 4), `-cpuprofile`.
 - **Test server:** a scratch folder with offline mode, `connection-throttle: -1`
-  (bukkit.yml), `settings.statistics: false` (windspigot.yml), flat world,
+  (bukkit.yml), flat world,
   spark plugin (owner supplied `spark-1.10.119-bukkit (1).jar` in this repo
   root — do not commit it). Console is fed through
-  `tail -f cmds.txt | java -jar WindSpigot.jar nogui` from bash; append
+  `tail -f cmds.txt | java -jar AtlasSpigot.jar nogui` from bash; append
   commands with `echo "spark tps" >> cmds.txt` (PowerShell `Add-Content`
   cannot write while `tail` holds the file).
 
@@ -92,11 +95,11 @@ Profile of stock under 300 fighting players: about 85% of main-thread samples we
 - Netty worker count follows spigot.yml `netty-threads` (it was all logical cores, 16 here).
 
 ### Phase 2: measurement
-- `settings.debug-tick-phases: true` logs avg/max per tick phase every 200 ticks: tasks, world, entities, tracker, flush, wake, connections, players, other (`com.windpvp.windspigot.TickPhases`).
+- `settings.debug-tick-phases: true` logs avg/max per tick phase every 200 ticks: tasks, world, entities, tracker, flush, wake, connections, players, other (`com.minehx.atlas.TickPhases`).
 - Scenario scripts (scratchpad, see "Test server") pin the server to cores 0-3 and the bots to the other cores.
 
 ### Phase 3 (threads)
-- `com.windpvp.windspigot.async.WorkerPool`: one shared pool, `settings.worker-threads` (0 = cores) threads including the caller. Work is claimed in chunks from a counter; the caller helps; workers spin 0.2 ms before parking. The entity tracker uses it (it replaced the cached thread pool and the fixed round-robin split). Phase 4 regions should use the same pool.
+- `com.minehx.atlas.async.WorkerPool`: one shared pool, `settings.worker-threads` (0 = cores) threads including the caller. Work is claimed in chunks from a counter; the caller helps; workers spin 0.2 ms before parking. The entity tracker uses it (it replaced the cached thread pool and the fixed round-robin split). Phase 4 regions should use the same pool.
 - Main thread priority MAX. Windows honors this. **Linux ignores Java priorities unless run with `-XX:ThreadPriorityPolicy=1` as root**; otherwise renice the server thread, or give the JVM dedicated cores.
 
 Results, 300 bots fighting, server pinned to 4 cores, last 10 s per spark:

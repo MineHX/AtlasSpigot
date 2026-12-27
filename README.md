@@ -1,30 +1,51 @@
-# WindSpigot [![GitHub Workflow Status](https://github.com/Wind-Development/WindSpigot/actions/workflows/windspigot-build-and-upload.yml/badge.svg)](https://nightly.link/Wind-Development/WindSpigot/workflows/windspigot-build-and-upload/master/WindSpigot-server.zip) [![Codacy Badge](https://app.codacy.com/project/badge/Grade/3c5ee8d2ef324d23ab085d89139ea0e7)](https://www.codacy.com/gh/Wind-Development/WindSpigot/dashboard?utm_source=github.com&amp;utm_medium=referral&amp;utm_content=Wind-Development/WindSpigot&amp;utm_campaign=Badge_Grade) [![Discord](https://img.shields.io/discord/1318787858768597042?label=discord)](https://discord.gg/hqbJvQZpV2)
+<img src=".github/assets/banner.svg" alt="AtlasSpigot" width="100%">
 
-##### WindSpigot is a 1.8.8 Minecraft server software focused on improving overall server performance and pvp mechanics based on a **[fork of NachoSpigot](https://github.com/Argarian-Network/NachoSpigot/tree/async-entity-tracker)**.
+# AtlasSpigot [![Build](https://github.com/burnet01/AtlasSpigot/actions/workflows/atlasspigot-build-and-upload.yml/badge.svg)](https://github.com/burnet01/AtlasSpigot/actions/workflows/atlasspigot-build-and-upload.yml) [![Minecraft 1.8.8](https://img.shields.io/badge/minecraft-1.8.8-12c4dc)](#downloads) [![Java 11-25](https://img.shields.io/badge/java-11--25-12c4dc)](#downloads) [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-12c4dc)](LICENSE)
 
-**WindSpigot supports Java 11 to Java 25!**
+##### AtlasSpigot is a 1.8.8 Minecraft server software for large PvP servers, focused on multithreading and high player counts. It is a **[fork of WindSpigot](https://github.com/Wind-Development/WindSpigot)**, which is based on **[NachoSpigot](https://github.com/Argarian-Network/NachoSpigot/tree/async-entity-tracker)**.
+
+**AtlasSpigot supports Java 11 to Java 25!**
 
 ## Downloads
-See the **[releases](https://github.com/Wind-Development/WindSpigot/releases)** tab for the latest release.
+See the **[releases](https://github.com/burnet01/AtlasSpigot/releases)** tab for the latest release.
 
 ## FAQ
 
 #### What combat mechanics are improved on?
-WindSpigot makes potion speed and hit delay configurable. We also have NachoSpigot's configurable knockback.
+AtlasSpigot keeps WindSpigot's configurable potion speed and hit delay, and NachoSpigot's configurable knockback.
 
 #### How do I customize knockback?
-Knockback can be configured in-game with the /kb command. See the **[wiki](https://github.com/Wind-Development/WindSpigot/wiki/Knockback-Configuration)** for information on settings.
+Knockback can be configured in-game with the /kb command. See the **[WindSpigot wiki](https://github.com/Wind-Development/WindSpigot/wiki/Knockback-Configuration)** for information on settings.
 
-#### What does WindSpigot do to improve overall performance?
-WindSpigot moves heavy work off of the main server thread and splits up the server load.
+#### What does AtlasSpigot do to improve overall performance?
+AtlasSpigot moves heavy work off of the main server thread and shares it between a small pool of threads sized to your CPU. Groups of players who are apart from each other can also be handled on separate cores (`parallel-regions` in atlas.yml, off by default).
 
-#### What other modifications does WindSpigot have?
+#### How do I switch from WindSpigot?
+Replace the jar. On the first start, AtlasSpigot copies your settings from windspigot.yml into atlas.yml, and the old `windspigot.command.*` permissions keep working. Plugins that use WindSpigot's own classes need to change `com.windpvp.windspigot` to `com.minehx.atlas`.
+
+#### What other modifications does AtlasSpigot have?
 See the patches list below.
+
+## Credits
+AtlasSpigot would not exist without **[WindSpigot](https://github.com/Wind-Development/WindSpigot)** and its contributors. Patches marked `WindSpigot`, here and in the source code, are their work. Like WindSpigot, AtlasSpigot is open source under the [GPLv3](LICENSE).
 
 ## Patches
 **All credit goes to the people that made these patches.**<br>
 *Give credit where credit is due!*
 ```
+[AtlasSpigot-0001] Handle groups of nearby players on separate cores
+[AtlasSpigot-0002] Shared worker pool sized to the CPU
+[AtlasSpigot-0003] Batch outgoing packets per connection
+[AtlasSpigot-0004] Hold back movement updates for slow clients
+[AtlasSpigot-0005] Save player data off the main thread
+[AtlasSpigot-0006] Login budget for large join waves
+[AtlasSpigot-0007] Option to list only nearby players in the tab list
+[AtlasSpigot-0008] Cheaper respawns and entity tracking with many players online
+[AtlasSpigot-0009] Lower memory use for loaded chunks
+[AtlasSpigot-0010] Tick phase timings
+[AtlasSpigot-0011] Fix invalid knockback values, ghost players and repeated teleport corrections
+[AtlasSpigot-0012] Remove statistics reporting
+
 [WindSpigot-0001] Thread affinity
 [WindSpigot-0002] WindSpigot config
 [WindSpigot-0003] Mob AI toggle command

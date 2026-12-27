@@ -9,17 +9,17 @@
         <version>7</version>
     </parent>
 
-    <groupId>ga.windpvp.windspigot</groupId>
+    <groupId>com.minehx.atlas</groupId>
     <artifactId>parent</artifactId>
     <version>dev-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <name>WindSpigot-Parent</name>
-    <description>Parent project for all WindSpigot modules.</description>
+    <name>AtlasSpigot-Parent</name>
+    <description>Parent project for all AtlasSpigot modules.</description>
 
     <modules>
-        <module>WindSpigot-Server</module>
-        <module>WindSpigot-API</module>
+        <module>AtlasSpigot-Server</module>
+        <module>AtlasSpigot-API</module>
     </modules>
 
     <build>
