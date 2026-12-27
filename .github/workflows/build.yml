@@ -1,0 +1,159 @@
+name: AtlasSpigot Build
+
+# Builds AtlasSpigot with only GitHub features, no servers of our own.
+# - Every push to master: build and test, publish a GitHub Release (tag <version>-b<build>) with the server jar and
+#   the API jar, keep only the newest 5 releases, and refresh the API's Maven repository on GitHub Pages.
+# - Pull requests: build and test only, the jars are attached to the run.
+# - "Run workflow" button: same as a push to master, for a rebuild without a commit.
+# - Pushes that only touch docs or images don't build: they change nothing in the jar.
+#
+# The version comes from VERSION in AtlasSpigot.java.
+# One-time setup: Settings > Pages > Build and deployment > Source: "GitHub Actions".
+
+on:
+  push:
+    branches: [ "master" ]
+    paths-ignore:
+      - '**.md'
+      - 'LICENSE'
+      - '.github/assets/**'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.gitignore'
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Let a running publish finish; drop outdated pull request builds.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  KEEP_RELEASES: 5
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.files.outputs.version }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Build and test
+        run: mvn -B -ntp package
+
+      - name: Publish the API to the build folder
+        run: mvn -B -ntp -DskipTests -pl .,AtlasSpigot-API deploy "-DaltDeploymentRepository=pages::file://$GITHUB_WORKSPACE/target/maven-repo"
+
+      - name: Name the files
+        id: files
+        run: |
+          VERSION=$(sed -n 's/.* VERSION = "\([^"]*\)".*/\1/p' AtlasSpigot-Server/src/main/java/com/minehx/atlas/AtlasSpigot.java)
+          [ -n "$VERSION" ] || { echo "::error::VERSION not found in AtlasSpigot.java"; exit 1; }
+          mkdir -p dist
+          cp AtlasSpigot-Server/target/AtlasSpigot.jar "dist/AtlasSpigot-$VERSION-b$GITHUB_RUN_NUMBER.jar"
+          cp AtlasSpigot-API/target/AtlasSpigot-API.jar "dist/AtlasSpigot-API-$VERSION-b$GITHUB_RUN_NUMBER.jar"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # The unit tests don't start a server, so make sure the jar really boots before anyone can download it.
+      - name: Start the server once
+        run: |
+          mkdir -p "$RUNNER_TEMP/boot" && cd "$RUNNER_TEMP/boot"
+          echo "eula=true" > eula.txt
+          printf 'server-port=25599\nonline-mode=false\nlevel-type=FLAT\n' > server.properties
+          touch console.log
+          (timeout 90 sh -c 'until grep -q "Done (" console.log; do sleep 1; done'; echo stop; sleep 15) |
+            timeout 150 java -Xmx1G -jar "$GITHUB_WORKSPACE/AtlasSpigot-Server/target/AtlasSpigot.jar" nogui > console.log 2>&1 || true
+          cat console.log
+          grep -q "Done (" console.log || { echo "::error::the server did not start"; exit 1; }
+
+      - name: Attach jars to the run
+        uses: actions/upload-artifact@v7
+        with:
+          name: atlasspigot-build-${{ github.run_number }}
+          path: dist/
+          retention-days: 14
+
+      - name: Attach Maven repository
+        if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: target/maven-repo
+
+  release:
+    needs: build
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: atlasspigot-build-${{ github.run_number }}
+          path: dist
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          TAG="$VERSION-b$BUILD"
+          PREVIOUS=$(gh release list --exclude-drafts --limit 1 --json tagName -q '.[0].tagName')
+          {
+            echo "## Download"
+            echo
+            echo "- **AtlasSpigot-$TAG.jar** is the server. Run it with \`java -jar AtlasSpigot-$TAG.jar nogui\`."
+            echo "- **AtlasSpigot-API-$TAG.jar** is for plugin developers, see [Plugin API](https://github.com/$GITHUB_REPOSITORY#plugin-api) for Maven and Gradle."
+            echo
+            echo "Only the newest $KEEP_RELEASES builds are kept here."
+            echo
+            echo "## Changes"
+            echo
+            if [ -n "$PREVIOUS" ] && git rev-parse -q --verify "refs/tags/$PREVIOUS" >/dev/null; then
+              git log --no-merges --format='- %s (%h)' "$PREVIOUS..$GITHUB_SHA"
+            else
+              echo "First AtlasSpigot release, based on [WindSpigot](https://github.com/Wind-Development/WindSpigot)."
+            fi
+          } > notes.md
+          gh release create "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest \
+            --title "AtlasSpigot $VERSION build $BUILD" --notes-file notes.md
+
+      - name: Keep only the newest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release list --exclude-drafts --limit 200 --json tagName,createdAt \
+            -q "sort_by(.createdAt) | reverse | .[$KEEP_RELEASES:] | .[].tagName" |
+          while read -r old; do
+            echo "Deleting old release $old"
+            gh release delete "$old" --yes --cleanup-tag
+          done
+
+  maven-pages:
+    needs: build
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy the Maven repository to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v5

@@ -1,6 +1,6 @@
 <img src=".github/assets/banner.svg" alt="AtlasSpigot" width="100%">
 
-# AtlasSpigot [![Build](https://github.com/burnet01/AtlasSpigot/actions/workflows/atlasspigot-build-and-upload.yml/badge.svg)](https://github.com/burnet01/AtlasSpigot/actions/workflows/atlasspigot-build-and-upload.yml) [![Minecraft 1.8.8](https://img.shields.io/badge/minecraft-1.8.8-12c4dc)](#downloads) [![Java 11-25](https://img.shields.io/badge/java-11--25-12c4dc)](#downloads) [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-12c4dc)](LICENSE)
+# AtlasSpigot [![Build](https://github.com/burnet01/AtlasSpigot/actions/workflows/build.yml/badge.svg)](https://github.com/burnet01/AtlasSpigot/actions/workflows/build.yml) [![Minecraft 1.8.8](https://img.shields.io/badge/minecraft-1.8.8-12c4dc)](#downloads) [![Java 11-25](https://img.shields.io/badge/java-11--25-12c4dc)](#downloads) [![License: GPL v3](https://img.shields.io/badge/license-GPLv3-12c4dc)](LICENSE)
 
 ##### AtlasSpigot is a 1.8.8 Minecraft server software for large PvP servers, focused on multithreading and high player counts. It is a **[fork of WindSpigot](https://github.com/Wind-Development/WindSpigot)**, which is based on **[NachoSpigot](https://github.com/Argarian-Network/NachoSpigot/tree/async-entity-tracker)**.
 
@@ -8,6 +8,22 @@
 
 ## Downloads
 See the **[releases](https://github.com/burnet01/AtlasSpigot/releases)** tab for the latest release.
+
+## Plugin API
+```xml
+<repository>
+    <id>atlasspigot</id>
+    <url>https://burnet01.github.io/AtlasSpigot/</url>
+</repository>
+
+<dependency>
+    <groupId>com.minehx.atlas</groupId>
+    <artifactId>api</artifactId>
+    <version>1.8.8-R0.1-SNAPSHOT</version>
+    <scope>provided</scope>
+</dependency>
+```
+Gradle also needs the `https://repo.hpfxd.com/releases` repository, for the BungeeCord chat library.
 
 ## FAQ
 
