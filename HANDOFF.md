@@ -11,6 +11,7 @@ Read this first if you are picking this work up from another agent.
 - **Hard target: 300 players all fighting at the same time, every tick under
   15 ms, aiming for under 10 ms MSPT.** The owner has achieved this on a
   1.21.11 server (much heavier), so it is considered achievable.
+- **Newer target (2026-12-26): 10,000 players online at once, 20 TPS at 10 ms MSPT, without breaking anything.** See "10k" below.
 - Two production uses: **HCF** (SOTW = everyone at one spawn at once) and
   **practice PvP** (many players split across arenas/worlds).
 - Hosts give 200–400% CPU (dedis ~800%). Design for a small worker pool sized
@@ -37,7 +38,7 @@ Read this first if you are picking this work up from another agent.
 | 2 | Measurement: per-phase tick timings, 4 bot scenarios (queue join, mass leave, SOTW fight, practice arenas), baseline | done |
 | 3 | Cheap main-thread wins: batch quit/player-list updates, async player-data IO, cap chunk sends per tick, bigger accept backlog, one shared core-sized pool, tracker inside tick | done |
 | 4 | Parallel world ticking (world = region): owner thread per world, global phase for shared state, packet routing to owning world, world-change handoff, region/entity scheduler API | built, `settings.parallel-worlds`, **off by default: no measurable gain** (see log) |
-| 5 | Grid regions inside one world (practice arenas pasted into fixed squares) | not started; expected to hit the same limit as phase 4 |
+| 5 | Regions inside one world | done as `settings.parallel-regions` (groups of nearby players, not a fixed grid), off by default |
 | 6 | SOTW single hot spot: off-main movement/combat packet handling, cut O(n²) tracker/packet volume | partly done: respawn, spawn packets, packet volume. Movement/combat still on the main thread (profile says little to gain) |
 
 ## Repos and tools
@@ -198,7 +199,30 @@ Results (4 cores, 4 GB, median / p95 / max over the last 10 s):
 ### Load-test scripts
 Copies in `../mc-bot-go/windspigot-loadtest` (paths inside point at the original scratch folder; adjust). `run.sh <name> <arenas> <worlds> <jfr 0|1> <bot args>` boots, runs one scenario, stops and prints a summary; env `VIEW`, `PRACTICE=1`, `PAR=true`, `JFR_AT`, `SPARK_AT`. `incl.sh <file.jfr>` gives inclusive cost per method. `arena/` is the test-only arena plugin.
 
+## 10k (2026-12-26)
+
+- `RegionTicker` (`settings.parallel-regions`, `packet-pump-millis: 25`): client packets queue per connection; every pump, and at tick start, players are grouped by touching 32-block cells and each group's movement/hits/swings run on one worker. Anything else, and whatever reaches outside a region (`ParallelWorlds.later`: death, entity add/remove, chunk map moves, kicks, tracker visibility), runs on the main thread. Plugin events stay one at a time but may come from a worker. One crowd = one region = no gain. Timings on = off.
+- `settings.tab-list: nearby` lists only players in view (all = O(online) per join/leave). Untested with a real client.
+- Respawn no longer scans every tracker entry/player. `showDeathMessages` still sends every death to everyone: turn it off or handle it in a plugin.
+- Unconfirmed teleports were resent on every move packet (20/s for a laggy client); now once a second.
+- `[tick-phases]` now shows client packets handled, movement sent to viewers, and movement skipped for slow clients, per second.
+
+Measured on the owner's laptop (Ryzen AI 7 350, server on logical CPUs 0-7, bots on 8-15, AC power, ZGC 8 GB, view distance 5, tab-list nearby, compression off, death messages off, arenas of 10):
+
+| scenario | TPS | median tick | notes |
+|---|---|---|---|
+| 5,000 all fighting | 20 | 11 ms (10 s), 16 ms (1 min) | 0 slow ticks; one run |
+| 10,000 walking | 19.3-20 | 18-20 ms (10 s) | 0 lost; two runs |
+| 10,000 all fighting | 13-20 | 46 ms | all joined, 0 lost; machine at 98% CPU, server got 33% |
+
+**The 10 ms target is not met at 10k, and this laptop cannot settle it**: bots and server share one saturated CPU. At 10k viewers got ~3 of 10 movement updates a second although nothing was skipped. Likely cause (not proven): Java's Windows selector returns 256 connections per pass (`NUM_EPOLLEVENTS`), so packets arrive in lumps. 12 netty threads instead of 4 was worse (CPU). Retest on Linux (epoll) with bots on another machine.
+
+**Open:** one audit in about 300 found 3 of 964 players, during a 400/s join wave, in no chunk (arrows/potions would miss them until they cross a chunk border). Not reproduced in 88 later audits in that phase; cause unknown. `AuditTest` prints details if it returns.
+
+Tools in `../mc-bot-go`: `cmd/swarm18` (10k light clients), `windspigot-loadtest/swarm-run.sh`, `windspigot-loadtest/audit/verify.sh` (8 client-side checks x 4 configs, plus a server-side consistency audit; run it after touching regions, tracker or tab list).
+
 ### Next
+0. 10k on separate machines; then network threads (the largest CPU user), login cost (`connections` ~12 ms while joining), respawn/death work left on the main thread.
 1. The 20-27 ms worst ticks in the 300 fight. Phases that spike: `tracker`, `connections` (joins), `world`.
 2. Slow joins into a 1,000-player crowd.
 3. Tracker cost in a 1,000-player crowd (~10 ms); `max-tracked-players: 100` is the setting for SOTW.

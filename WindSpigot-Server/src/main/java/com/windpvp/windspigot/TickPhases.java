@@ -93,6 +93,13 @@ public final class TickPhases {
 			if (windowWall != 0) {
 				sb.append(" || main thread ").append(100 * (cpu - windowCpu) / Math.max(1, now - windowWall)).append("% busy");
 			}
+			// what players notice even at 20 TPS: are their packets handled, do they see others move
+			double seconds = Math.max(1L, now - windowWall) / 1e9;
+			long in = PACKETS_IN.sumThenReset(), sent = MOVES_SENT.sumThenReset(), skipped = MOVES_SKIPPED.sumThenReset();
+			if (windowWall != 0) {
+				sb.append(" || per s: client packets ").append((long) (in / seconds)).append(", movement to viewers ")
+						.append((long) (sent / seconds)).append(", skipped for slow clients ").append((long) (skipped / seconds));
+			}
 			windowWall = now;
 			windowCpu = cpu;
 			sb.append(" || ").append(MinecraftServer.getServer().outboundStats());
@@ -103,6 +110,12 @@ public final class TickPhases {
 		}
 		tickStart = 0;
 	}
+
+	/** Client packets handled by RegionTicker. */
+	public static final java.util.concurrent.atomic.LongAdder PACKETS_IN = new java.util.concurrent.atomic.LongAdder();
+	/** Entity movement updates queued to viewers, and those left out because the viewer is backed up. */
+	public static final java.util.concurrent.atomic.LongAdder MOVES_SENT = new java.util.concurrent.atomic.LongAdder();
+	public static final java.util.concurrent.atomic.LongAdder MOVES_SKIPPED = new java.util.concurrent.atomic.LongAdder();
 
 	private static String fmt(long nanos) {
 		return String.format("%.2f", nanos / 1e6);

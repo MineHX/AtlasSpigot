@@ -444,6 +444,7 @@ public class EntityTrackerEntry {
 						movementPacketUpdate = (Packet) object;
 					} else {
 						PacketPlayOutEntityTeleport teleportPacket = null;
+						int skipped = 0; // WindSpigot
 
 						// WindSpigot - fast iterator reuses one entry object (this ran for every moving entity every tick)
 						it.unimi.dsi.fastutil.objects.ObjectIterator<it.unimi.dsi.fastutil.objects.Reference2BooleanMap.Entry<EntityPlayer>> viewers = ((it.unimi.dsi.fastutil.objects.Reference2BooleanOpenHashMap<EntityPlayer>) trackedPlayerMap).reference2BooleanEntrySet().fastIterator();
@@ -453,6 +454,7 @@ public class EntityTrackerEntry {
 								// WindSpigot - this client is not keeping up: skip the relative move, it
 								// gets an absolute teleport on the first update once it has caught up
 								viewer.setValue(true);
+								skipped++;
 								continue;
 							}
 							if (viewer.getBooleanValue()) {
@@ -465,6 +467,10 @@ public class EntityTrackerEntry {
 							} else {
 								viewer.getKey().playerConnection.queuePacket((Packet) object, trackerThread);
 							}
+						}
+						com.windpvp.windspigot.TickPhases.MOVES_SENT.add(trackedPlayers.size() - skipped);
+						if (skipped != 0) {
+							com.windpvp.windspigot.TickPhases.MOVES_SKIPPED.add(skipped);
 						}
 					}
 					// PaperSpigot end

@@ -145,6 +145,8 @@ public final class RegionTicker {
 
 	/** Runs a connection's packets in order. In parallel, stops at one that needs the main thread and returns false. */
 	private static boolean drain(PlayerConnection connection, boolean parallel) {
+		int handled = 0;
+		try {
 		while (true) {
 			Packet<?> packet = connection.heldInbound;
 			if (packet == null) {
@@ -159,6 +161,10 @@ public final class RegionTicker {
 			}
 			connection.heldInbound = null;
 			handle(connection, packet);
+			handled++;
+		}
+		} finally {
+			com.windpvp.windspigot.TickPhases.PACKETS_IN.add(handled);
 		}
 	}
 
