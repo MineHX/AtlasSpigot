@@ -16,7 +16,7 @@ public final class TickPhases {
 	public static final int TASKS = 0, WORLD_TICK = 1, ENTITIES = 2, TRACKER = 3, FLUSH = 4, CONNECTIONS = 5,
 			PLAYERS = 6, OTHER = 7, WAKE = 8, PARALLEL = 9;
 	private static final String[] NAMES = { "tasks", "world", "entities", "tracker", "flush", "connections",
-			"players", "other", "wake", "parallel worlds" };
+			"players", "other", "wake", "parallel" };
 	private static final int WINDOW = 200;
 	private static final long SLOW_NANOS = 100_000_000L;
 	private static final java.lang.management.ThreadMXBean THREADS = java.lang.management.ManagementFactory

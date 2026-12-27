@@ -1332,6 +1332,9 @@ public abstract class World implements IBlockAccess {
 		if (entity == null) {
 			return false;
 		}
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> this.addEntity(entity, spawnReason))) {
+			return true; // WindSpigot - added once every region is done
+		}
 		// CraftBukkit end
 		int i = MathHelper.floor(entity.locX / 16.0D);
 		int j = MathHelper.floor(entity.locZ / 16.0D);
@@ -1461,6 +1464,9 @@ public abstract class World implements IBlockAccess {
 	// WindSpigot end
 
 	public void kill(Entity entity) {
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> this.kill(entity))) {
+			return; // WindSpigot
+		}
 		if (entity.passenger != null) {
 			entity.passenger.mount((Entity) null);
 		}
@@ -1495,6 +1501,9 @@ public abstract class World implements IBlockAccess {
 	}
 
 	public void removeEntity(Entity entity) {
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> this.removeEntity(entity))) {
+			return; // WindSpigot
+		}
 		org.spigotmc.AsyncCatcher.catchOp("entity remove"); // Spigot
 		entity.die();
 		if (entity instanceof EntityHuman) {
@@ -1824,6 +1833,9 @@ public abstract class World implements IBlockAccess {
 		this.methodProfiler.c("regular");
 
 		org.spigotmc.ActivationRange.activateEntities(this); // Spigot
+		if (this instanceof WorldServer) {
+			com.windpvp.windspigot.world.RegionTicker.tickPlayers((WorldServer) this); // WindSpigot
+		}
 		timings.entityTick.startTiming(); // Spigot
 		guardEntityList = true; // Spigot
 		// CraftBukkit start - Use field for loop variable
@@ -1847,7 +1859,8 @@ public abstract class World implements IBlockAccess {
 				}
 	
 				this.methodProfiler.a("tick");
-				if (!entity.dead) {
+				if (!entity.dead && !(entity instanceof EntityPlayer
+						&& ((EntityPlayer) entity).regionTick == MinecraftServer.currentTick)) { // WindSpigot - already ticked by region
 					try {
 						entity.tickTimer.startTiming(); // Spigot
 						this.g(entity);

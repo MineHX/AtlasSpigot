@@ -55,6 +55,34 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 	public int ping;
 	// WindSpigot - max-tracked-players: other players are tracked for this viewer only within this
 	// (box) distance, its distance to its Nth nearest player. Updated by the tracker.
+	// WindSpigot start - tracker entries that have this player as a viewer. Tracker workers
+	// add and remove entries at the same time, hence the lock.
+	private final it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<EntityTrackerEntry> viewedEntries = new it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet<>();
+
+	void startedViewing(EntityTrackerEntry entry) {
+		synchronized (this.viewedEntries) {
+			this.viewedEntries.add(entry);
+		}
+	}
+
+	void stoppedViewing(EntityTrackerEntry entry) {
+		synchronized (this.viewedEntries) {
+			this.viewedEntries.remove(entry);
+		}
+	}
+
+	/** A copy, so entries may be left while walking it. */
+	EntityTrackerEntry[] viewedEntries() {
+		synchronized (this.viewedEntries) {
+			return this.viewedEntries.toArray(new EntityTrackerEntry[0]);
+		}
+	}
+	// WindSpigot end
+
+	/** WindSpigot - the tick in which RegionTicker already ticked this player. */
+	public int regionTick = -1;
+	/** WindSpigot - joined, but the others do not have the tab list entry yet: not shown to anyone until they do. */
+	public volatile boolean tabListPending;
 	public volatile double playerTrackRange = Double.MAX_VALUE;
 	public boolean viewingCredits;
 	public int playerMapX;
@@ -478,6 +506,14 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 	public void die(DamageSource damagesource) {
 		// CraftBukkit start - fire PlayerDeathEvent
 		if (this.dead) {
+			return;
+		}
+		// WindSpigot - drops, scoreboards and messages reach outside the region
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> {
+			if (this.getHealth() <= 0.0F) {
+				this.die(damagesource);
+			}
+		})) {
 			return;
 		}
 		java.util.List<org.bukkit.inventory.ItemStack> loot = new java.util.ArrayList<org.bukkit.inventory.ItemStack>();
@@ -1189,6 +1225,10 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 
 	public void d(Entity entity) {
 		this.playerConnection.writePacketLazily(new PacketPlayOutEntityDestroy(entity.getId()));
+		if (com.windpvp.windspigot.config.WindSpigotConfig.tabListNearby && entity instanceof EntityPlayer && entity != this) {
+			this.playerConnection.writePacketLazily(new PacketPlayOutPlayerInfo(
+					PacketPlayOutPlayerInfo.EnumPlayerInfoAction.REMOVE_PLAYER, (EntityPlayer) entity));
+		}
 	}
 
 	@Override
@@ -1200,7 +1240,10 @@ public class EntityPlayer extends EntityHuman implements ICrafting {
 			super.B();
 		}
 
-		this.u().getTracker().a(this);
+		// WindSpigot - viewers may be in other regions (a potion can run out in a region tick)
+		if (!com.windpvp.windspigot.world.ParallelWorlds.later(() -> this.u().getTracker().a(this))) {
+			this.u().getTracker().a(this);
+		}
 	}
 
 	public Entity C() {

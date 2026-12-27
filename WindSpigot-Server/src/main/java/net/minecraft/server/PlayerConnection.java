@@ -265,6 +265,13 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 
 	// No called of force closed
 	public void disconnect(String s) {
+		if (com.windpvp.windspigot.world.ParallelWorlds.later(() -> this.disconnect(s))) {
+			return; // WindSpigot
+		}
+		this.disconnectNow(s);
+	}
+
+	private void disconnectNow(String s) {
 		// CraftBukkit start - fire PlayerKickEvent
 		String leaveMessage = EnumChatFormat.YELLOW + this.player.getName() + " left the game.";
 
@@ -312,6 +319,12 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 				|| !Doubles.isFinite(packetplayinflying.c()) || !Floats.isFinite(packetplayinflying.e())
 				|| !Floats.isFinite(packetplayinflying.d());
 	}
+
+	// WindSpigot - parallel-regions: client packets waiting for the next pump (RegionTicker)
+	public final com.windpvp.windspigot.async.MpscLinkedQueue<Packet<?>> inbound = new com.windpvp.windspigot.async.MpscLinkedQueue<>();
+	public final java.util.concurrent.atomic.AtomicBoolean inboundScheduled = new java.util.concurrent.atomic.AtomicBoolean();
+	/** Taken from inbound by a worker but only the main thread may handle it. */
+	public Packet<?> heldInbound;
 
 	@Override
 	public void a(PacketPlayInFlying packetplayinflying) {
@@ -384,7 +397,7 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 				if ((packetplayinflying.hasPos) && ((delta > 0.0D) && (this.checkMovement && !this.player.dead))) {
 					for (com.windpvp.windspigot.protocol.MovementListener movementListener : WindSpigot.getInstance().getMovementListenerArray()) {
 						try {
-							movementListener.updateLocation(player, to, from, packetplayinflying);
+							synchronized (movementListener) { movementListener.updateLocation(player, to, from, packetplayinflying); } // WindSpigot - may be called from region threads
 						} catch (Exception e) {
 							e.printStackTrace();
 						}
@@ -395,7 +408,7 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 						&& ((deltaAngle > 0.0F) && (this.checkMovement && !this.player.dead))) {
 					for (com.windpvp.windspigot.protocol.MovementListener movementListener : WindSpigot.getInstance().getMovementListenerArray()) {
 						try {
-							movementListener.updateRotation(player, to, from, packetplayinflying);
+							synchronized (movementListener) { movementListener.updateRotation(player, to, from, packetplayinflying); } // WindSpigot - may be called from region threads
 						} catch (Exception e) {
 							e.printStackTrace();
 						}
@@ -629,6 +642,9 @@ public class PlayerConnection implements PacketListenerPlayIn, IUpdatePlayerList
 					this.minecraftServer.getPlayerList().d(this.player);
 					this.player.a(this.player.locY - d10, packetplayinflying.f());
 				} else if (this.e - this.f > 20) {
+					// WindSpigot - once a second, as later versions do. This ran for every move packet
+					// until the client caught up, so a laggy client got 20 teleports a second
+					this.f = this.e;
 					this.a(this.o, this.p, this.q, this.player.yaw, this.player.pitch);
 				}
 			}

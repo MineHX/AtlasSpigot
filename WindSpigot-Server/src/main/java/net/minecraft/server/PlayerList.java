@@ -438,33 +438,35 @@ public abstract class PlayerList {
 		// CraftBukkit end
 
 		// CraftBukkit start - sendAll above replaced with this loop
-		PacketPlayOutPlayerInfo packet = new PacketPlayOutPlayerInfo(
-				PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, entityplayer);
+		if (WindSpigotConfig.tabListNearby) {
+			// WindSpigot - only itself; the tracker adds and removes the players it sees
+			entityplayer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
+					PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, entityplayer));
+		} else {
+			// WindSpigot - the others get one packet per tick listing everyone who joined
+			// in it (flushTabAdditions). Until then the tracker does not show this player.
+			entityplayer.tabListPending = true;
+			this.pendingTabAdditions.add(entityplayer);
 
-		// WindSpigot - the joining player gets the tab list in packets of up to 100
-		// entries (skins make an entry about 1 KB) instead of one packet per player
-		List<EntityPlayer> visible = new ArrayList<>(Math.min(100, this.players.size()));
-		for (int i = 0; i < this.players.size(); ++i) {
-			EntityPlayer entityplayer1 = this.players.get(i);
-
-			if (entityplayer1.getBukkitEntity().canSee(entityplayer.getBukkitEntity())) {
-				entityplayer1.playerConnection.writePacketLazily(packet);
+			// the joining player gets the tab list in packets of up to 100 entries (skins
+			// make an entry about 1 KB) instead of one packet per player
+			List<EntityPlayer> visible = new ArrayList<>(Math.min(100, this.players.size()));
+			for (int i = 0; i < this.players.size(); ++i) {
+				EntityPlayer entityplayer1 = this.players.get(i);
+				if (!entityplayer.getBukkitEntity().canSee(entityplayer1.getBukkitEntity())) {
+					continue;
+				}
+				visible.add(entityplayer1);
+				if (visible.size() == 100) {
+					entityplayer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
+							PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, visible));
+					visible.clear();
+				}
 			}
-
-			if (!entityplayer.getBukkitEntity().canSee(entityplayer1.getBukkitEntity())) {
-				continue;
-			}
-
-			visible.add(entityplayer1);
-			if (visible.size() == 100) {
+			if (!visible.isEmpty()) {
 				entityplayer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
 						PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, visible));
-				visible.clear();
 			}
-		}
-		if (!visible.isEmpty()) {
-			entityplayer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
-					PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, visible));
 		}
 		// CraftBukkit end
 
@@ -477,11 +479,68 @@ public abstract class PlayerList {
 	}
 
 	public void d(EntityPlayer entityplayer) {
+		// WindSpigot - both maps cover the whole world: from a region, only the moves that
+		// change something are passed on, to run on the main thread
+		if (com.windpvp.windspigot.world.ParallelWorlds.isActive()) {
+			double dx = entityplayer.d - entityplayer.locX, dz = entityplayer.e - entityplayer.locZ;
+			if (dx * dx + dz * dz >= 64.0D || MathHelper.floor(entityplayer.locX) >> 5 != entityplayer.playerMapX
+					|| MathHelper.floor(entityplayer.locZ) >> 5 != entityplayer.playerMapZ) {
+				com.windpvp.windspigot.world.ParallelWorlds.later(() -> {
+					if (entityplayer.valid) {
+						this.d(entityplayer);
+					}
+				});
+			}
+			return;
+		}
 		entityplayer.u().getPlayerChunkMap().movePlayer(entityplayer);
 		entityplayer.world.playerMap.move(entityplayer);
 	}
 
 	private final List<EntityPlayer> pendingTabRemovals = new ArrayList<>();
+	private final List<EntityPlayer> pendingTabAdditions = new ArrayList<>();
+
+	/** WindSpigot - send this tick's tab list additions: one packet per viewer. Main thread. */
+	public void flushTabAdditions() {
+		if (this.pendingTabAdditions.isEmpty()) {
+			return;
+		}
+		List<EntityPlayer> joiners = new ArrayList<>(this.pendingTabAdditions.size());
+		for (EntityPlayer joiner : this.pendingTabAdditions) {
+			if (this.uuidMap.get(joiner.getUniqueID()) == joiner) { // still online
+				joiners.add(joiner);
+			}
+		}
+		this.pendingTabAdditions.clear();
+		if (joiners.isEmpty()) {
+			return;
+		}
+		PacketPlayOutPlayerInfo all = new PacketPlayOutPlayerInfo(
+				PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, joiners);
+		for (int i = 0; i < this.players.size(); i++) {
+			EntityPlayer viewer = this.players.get(i);
+			List<EntityPlayer> visible = null; // null while the viewer sees every joiner
+			for (int j = 0; j < joiners.size(); j++) {
+				EntityPlayer joiner = joiners.get(j);
+				if (viewer.getBukkitEntity().canSee(joiner.getBukkitEntity())) {
+					if (visible != null) {
+						visible.add(joiner);
+					}
+				} else if (visible == null) {
+					visible = new ArrayList<>(joiners.subList(0, j));
+				}
+			}
+			if (visible == null) {
+				viewer.playerConnection.sendPacket(all);
+			} else if (!visible.isEmpty()) {
+				viewer.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
+						PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, visible));
+			}
+		}
+		for (EntityPlayer joiner : joiners) {
+			joiner.tabListPending = false;
+		}
+	}
 
 	/** WindSpigot - send this tick's tab list removals: one packet per viewer. Main thread. */
 	public void flushTabRemovals() {
@@ -497,6 +556,15 @@ public abstract class PlayerList {
 		}
 		this.pendingTabRemovals.clear();
 		if (leavers.isEmpty()) {
+			return;
+		}
+		// WindSpigot - tab-list "nearby": whoever saw a leaver was told when it was untracked
+		if (WindSpigotConfig.tabListNearby) {
+			for (EntityPlayer viewer : this.players) {
+				for (EntityPlayer leaver : leavers) {
+					viewer.getBukkitEntity().removeDisconnectingPlayer(leaver.getBukkitEntity());
+				}
+			}
 			return;
 		}
 		PacketPlayOutPlayerInfo all = new PacketPlayOutPlayerInfo(
@@ -615,11 +683,10 @@ public abstract class PlayerList {
 
 		EntityPlayer entityplayer;
 
-		for (EntityPlayer entityPlayer : this.players) {
-			entityplayer = entityPlayer;
-			if (entityplayer.getUniqueID().equals(uuid)) {
-				arraylist.add(entityplayer);
-			}
+		// WindSpigot - was a scan of every online player per login
+		EntityPlayer sameUuid = this.uuidMap.get(uuid);
+		if (sameUuid != null) {
+			arraylist.add(sameUuid);
 		}
 
 		for (EntityPlayer value : arraylist) {
@@ -1109,6 +1176,15 @@ public abstract class PlayerList {
 	}
 
 	public void tick() {
+		if (WindSpigotConfig.tabListNearby) {
+			// WindSpigot - each player's ping goes to itself and whoever sees it, spread over 30 seconds
+			for (int i = MinecraftServer.currentTick % 600; i < this.players.size(); i += 600) {
+				EntityPlayer player = this.players.get(i);
+				player.u().getTracker().sendPacketToEntity(player, new PacketPlayOutPlayerInfo(
+						PacketPlayOutPlayerInfo.EnumPlayerInfoAction.UPDATE_LATENCY, player));
+			}
+			return;
+		}
 		if (++this.u > 600) {
 			this.writeAllLazily(new PacketPlayOutPlayerInfo(PacketPlayOutPlayerInfo.EnumPlayerInfoAction.UPDATE_LATENCY,
 					this.players));

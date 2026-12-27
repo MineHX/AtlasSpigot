@@ -3,7 +3,7 @@ package me.rastrian.dev;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
-import it.unimi.dsi.fastutil.longs.Long2ObjectArrayMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectMap;
 import net.minecraft.server.EntityPlayer;
 import net.minecraft.server.MathHelper;
@@ -12,10 +12,30 @@ import net.minecraft.server.Packet;
 public class PlayerMap {
 
 	private static final int CHUNK_BITS = 5;
-	private final Long2ObjectMap<List<EntityPlayer>> map = new Long2ObjectArrayMap<>();
+	private final Long2ObjectMap<List<EntityPlayer>> map = new Long2ObjectOpenHashMap<>(); // WindSpigot - was an array map: every lookup scanned every occupied cell of the world
 
-	private static long xzToKey(long x, long z) {
+	private int cellVersion;
+
+	public static long xzToKey(long x, long z) {
 		return (x << 32) + z - Integer.MIN_VALUE;
+	}
+
+	public static int keyX(long key) {
+		return (int) (key >> 32);
+	}
+
+	public static int keyZ(long key) {
+		return (int) key + Integer.MIN_VALUE;
+	}
+
+	/** WindSpigot - the occupied 32-block cells. */
+	public it.unimi.dsi.fastutil.longs.LongSet cells() {
+		return this.map.keySet();
+	}
+
+	/** WindSpigot - changes whenever a cell becomes occupied or empty. */
+	public int cellVersion() {
+		return this.cellVersion;
 	}
 
 	public void add(EntityPlayer player) {
@@ -26,6 +46,7 @@ public class PlayerMap {
 		if (list == null) {
 			list = new ArrayList<>();
 			map.put(key, list);
+			cellVersion++;
 		}
 		list.add(player);
 		player.playerMapX = x;
@@ -47,6 +68,7 @@ public class PlayerMap {
 		list.remove(player);
 		if (list.isEmpty()) {
 			map.remove(key);
+			cellVersion++;
 		}
 
 		// do add
@@ -55,6 +77,7 @@ public class PlayerMap {
 		if (list == null) {
 			list = new ArrayList<>();
 			map.put(key, list);
+			cellVersion++;
 		}
 		list.add(player);
 		player.playerMapX = x;
@@ -72,6 +95,7 @@ public class PlayerMap {
 		list.remove(player);
 		if (list.isEmpty()) {
 			map.remove(key);
+			cellVersion++;
 		}
 	}
 

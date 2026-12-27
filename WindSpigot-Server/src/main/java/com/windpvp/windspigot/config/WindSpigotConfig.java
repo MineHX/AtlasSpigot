@@ -113,6 +113,9 @@ public class WindSpigotConfig {
 		c.addComment("settings.async", "Configuration for asynchronous things.");
 		c.addComment("settings.pearl-passthrough", "Configuration for ender pearls passing through certain blocks. (Credits to FlamePaper)");
 		c.addComment("settings.parallel-worlds", "Tick worlds at the same time on several cores. For practice servers with many arena worlds. Only used for worlds that hold just players, items and projectiles, with block-operations: false (nacho.yml), disable-thunder and disable-ice-and-snow (paper.yml). Plugins must not change another world from inside an event.");
+		c.addComment("settings.tab-list", "all: the tab list holds every online player. nearby: only the players a client can see; use it with thousands of players online, or with a plugin that draws its own tab list.");
+		c.addComment("settings.parallel-regions", "Handle player movement, hits and ticks on several cores, one group of nearby players per core. For servers with many separate fights (arenas, a big map). A single crowd gains nothing. Plugin events still run one at a time, but may come from a worker thread; plugins must not touch players or blocks far away from inside a player event.");
+		c.addComment("settings.packet-pump-millis", "With parallel-regions: how often client packets are handled between ticks. Lower answers hits sooner, higher uses less CPU.");
 		c.addComment("settings.join-messages", "Broadcast the default \"joined the game\" message. Plugins can still set their own message when this is false.");
 		c.addComment("settings.leave-messages", "Broadcast the default \"left the game\" message. Plugins can still set their own message when this is false.");
 		c.addComment("settings.command", "Configuration for WindSpigot's commands");
@@ -341,6 +344,15 @@ public class WindSpigotConfig {
     // one spot (SOTW) to O(players * limit).
     public static int maxTrackedPlayers;
 
+    // WindSpigot - "all": the tab list holds everyone online. "nearby": a client only
+    // gets entries for the players it can see, so cost no longer grows with
+    // players^2 (10,000 online means 10,000 entries, ~10 MB with skins, per login).
+    public static boolean tabListNearby;
+
+    private static void tabList() {
+        tabListNearby = "nearby".equalsIgnoreCase(getString("settings.tab-list", "all"));
+    }
+
     private static void maxTrackedPlayers() {
         maxTrackedPlayers = getInt("settings.max-tracked-players", 0);
     }
@@ -355,6 +367,15 @@ public class WindSpigotConfig {
 
     private static void parallelWorlds() {
         parallelWorlds = getBoolean("settings.parallel-worlds", false);
+    }
+
+    // WindSpigot - handle players' packets and ticks by region, see RegionTicker
+    public static boolean parallelRegions;
+    public static int packetPumpMillis;
+
+    private static void parallelRegions() {
+        parallelRegions = getBoolean("settings.parallel-regions", false);
+        packetPumpMillis = Math.max(1, Math.min(50, getInt("settings.packet-pump-millis", 25)));
     }
 
     private static void debugTickPhases() {

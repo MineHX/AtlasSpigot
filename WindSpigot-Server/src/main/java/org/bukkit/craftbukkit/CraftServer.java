@@ -1152,6 +1152,7 @@ public final class CraftServer implements Server {
 		// SportPaper start - unload world before nullifying chunkProvider and chunkLoader
 		worlds.remove(world.getName().toLowerCase());
 		console.worlds.remove(handle);
+		com.windpvp.windspigot.world.RegionTicker.forget(handle); // WindSpigot
 		// SportPaper end
 		
 		if (save) {

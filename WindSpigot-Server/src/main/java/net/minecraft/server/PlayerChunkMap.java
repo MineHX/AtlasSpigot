@@ -19,7 +19,9 @@ public class PlayerChunkMap {
 	private static final Logger a = LogManager.getLogger();
 	private final WorldServer world;
 	private final List<EntityPlayer> managedPlayers = Lists.newArrayList();
-	private final LongHashMap<PlayerChunkMap.PlayerChunk> d = new LongHashMap<>();
+	// WindSpigot - LongHashMap buckets by (chunkX ^ chunkZ): with tens of thousands of
+	// chunks each bucket held a long chain (12% of the main thread at 2,000 players)
+	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<PlayerChunkMap.PlayerChunk> d = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
 	// WindSpigot - linked hash sets: remove() on the old queues scanned every visible
 	// chunk of the world, for every chunk a player left. Loops below never iterate
 	// them live, so adding while flushing is still safe.
@@ -83,12 +85,12 @@ public class PlayerChunkMap {
 	public boolean a(int i, int j) {
 		long k = i + 2147483647L | j + 2147483647L << 32;
 
-		return this.d.getEntry(k) != null;
+		return this.d.containsKey(k);
 	}
 
 	private PlayerChunkMap.PlayerChunk a(int i, int j, boolean flag) {
 		long k = i + 2147483647L | j + 2147483647L << 32;
-		PlayerChunkMap.PlayerChunk chunk = this.d.getEntry(k);
+		PlayerChunkMap.PlayerChunk chunk = this.d.get(k);
 
 		if (chunk == null && flag) {
 			chunk = new PlayerChunkMap.PlayerChunk(i, j);
@@ -109,7 +111,7 @@ public class PlayerChunkMap {
 	}
 	// CraftBukkit end
 
-	public void flagDirty(BlockPosition blockposition) {
+	public synchronized void flagDirty(BlockPosition blockposition) { // WindSpigot - synchronized: region threads
 		int i = blockposition.getX() >> 4;
 		int j = blockposition.getZ() >> 4;
 		PlayerChunkMap.PlayerChunk chunk = this.a(i, j, false);

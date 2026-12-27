@@ -22,6 +22,11 @@ public class PlayerInteractManager {
 	private int j;
 	private int k;
 
+	/** WindSpigot - breaking a block, which ends in a block change. */
+	public boolean isDigging() {
+		return this.d || this.h;
+	}
+
 	public PlayerInteractManager(World world) {
 		this.gamemode = WorldSettings.EnumGamemode.NOT_SET;
 		this.f = BlockPosition.ZERO;
@@ -56,7 +61,14 @@ public class PlayerInteractManager {
 			this.gamemode = worldsettings_enumgamemode;
 		}
 
-		this.setGameMode(this.gamemode);
+		// WindSpigot - this runs on login, respawn and world change, where the mode does not
+		// change for others: only the player itself is told (was one packet per online player)
+		this.gamemode.a(this.player.abilities);
+		this.player.updateAbilities();
+		if (this.player.playerConnection != null) {
+			this.player.playerConnection.sendPacket(new PacketPlayOutPlayerInfo(
+					PacketPlayOutPlayerInfo.EnumPlayerInfoAction.UPDATE_GAME_MODE, this.player));
+		}
 	}
 
 	public void a() {

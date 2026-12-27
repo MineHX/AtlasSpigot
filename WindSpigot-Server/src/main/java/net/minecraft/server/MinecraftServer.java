@@ -843,10 +843,20 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
     @Override
     protected void waitForTasks() {
         // WindSpigot - about to sleep: send what handling client packets queued
+        final boolean regions = this.waitingForNextTick && com.windpvp.windspigot.world.RegionTicker.enabled();
+        if (regions) {
+            com.windpvp.windspigot.world.RegionTicker.pumpIfDue();
+        }
         if (NetworkManager.mainThreadQueued) {
             this.flushOutboundPackets();
         }
         long waitTime = this.waitingForNextTick ? this.ab - getNanoTime() : IAsyncTaskHandler.BLOCK_TIME_NANOS;
+        if (regions) {
+            waitTime = Math.min(waitTime, com.windpvp.windspigot.world.RegionTicker.nanosUntilPump());
+        }
+        if (waitTime <= 0L) {
+            return;
+        }
         LockSupport.parkNanos("waiting for tasks", waitTime);
     }
 
@@ -1068,6 +1078,7 @@ public abstract class MinecraftServer extends IAsyncTaskHandlerReentrant<TickTas
 		// Spigot end
 		*/
 		this.runAllTasks(); // Moved from waitUntilNextTick() for timings
+		com.windpvp.windspigot.world.RegionTicker.pump(); // WindSpigot - queued client packets
 		// PandaSpigot end
 		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.TASKS);
 		com.windpvp.windspigot.TickPhases.mark(com.windpvp.windspigot.TickPhases.FLUSH);

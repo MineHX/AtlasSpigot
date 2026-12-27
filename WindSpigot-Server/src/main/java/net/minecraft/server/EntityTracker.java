@@ -135,8 +135,10 @@ public class EntityTracker {
 		org.spigotmc.AsyncCatcher.catchOp("entity untrack"); // Spigot
 		if (entity instanceof EntityPlayer) {
 			EntityPlayer entityplayer = (EntityPlayer) entity;
-			for (EntityTrackerEntry entitytrackerentry : this.c) {
-				entitytrackerentry.a(entityplayer);
+			for (EntityTrackerEntry entitytrackerentry : entityplayer.viewedEntries()) { // WindSpigot - was every entry
+				if (entitytrackerentry.belongsTo(this)) {
+					entitytrackerentry.a(entityplayer);
+				}
 			}
 		}
 		EntityTrackerEntry entry = this.trackedEntities.d(entity.getId());
@@ -158,14 +160,24 @@ public class EntityTracker {
 	}
 
 	public void a(EntityPlayer entityplayer) {
-		for (EntityTrackerEntry entitytrackerentry : this.c) {
-			if (entitytrackerentry.getTracker() == entityplayer) {
-				// entitytrackerentry.scanPlayers(this.world.players);
-				entitytrackerentry.addNearPlayers();
-			} else {
-				entitytrackerentry.updatePlayer(entityplayer);
+		// WindSpigot - was every entry. Called when the player may have become a spectator or
+		// stopped being one, which changes who sees it and which players it sees.
+		EntityTrackerEntry own = this.trackedEntities.get(entityplayer.getId());
+		if (own != null) {
+			own.addNearPlayers();
+		}
+		for (EntityTrackerEntry viewed : entityplayer.viewedEntries()) {
+			if (viewed.belongsTo(this)) {
+				viewed.updatePlayer(entityplayer);
 			}
 		}
+		this.world.playerMap.forEachNearby(entityplayer.locX, entityplayer.locY, entityplayer.locZ,
+				this.world.spigotConfig.playerTrackingRange, false, other -> {
+					EntityTrackerEntry entry = other == entityplayer ? null : this.trackedEntities.get(other.getId());
+					if (entry != null) {
+						entry.updatePlayer(entityplayer);
+					}
+				});
 	}
 
 	public void a(Entity entity, Packet<?> packet) {
@@ -183,8 +195,10 @@ public class EntityTracker {
 	}
 	
 	public void untrackPlayer(EntityPlayer entityplayer) {
-		for (EntityTrackerEntry entitytrackerentry : this.c) {
-			entitytrackerentry.clear(entityplayer);
+		for (EntityTrackerEntry entitytrackerentry : entityplayer.viewedEntries()) { // WindSpigot - was every entry
+			if (entitytrackerentry.belongsTo(this)) {
+				entitytrackerentry.clear(entityplayer);
+			}
 		}
 	}
 }

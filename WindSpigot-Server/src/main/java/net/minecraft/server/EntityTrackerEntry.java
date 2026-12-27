@@ -77,7 +77,7 @@ public class EntityTrackerEntry {
 	// receives
 	// their first update (which is forced to have absolute coordinates), false
 	// afterward.
-	public java.util.Map<EntityPlayer, Boolean> trackedPlayerMap = new Reference2BooleanOpenHashMap<>();
+	public java.util.Map<EntityPlayer, Boolean> trackedPlayerMap = new ViewerMap();
 	// IonSpigot
 	// -
 	// HashMap
@@ -86,6 +86,40 @@ public class EntityTrackerEntry {
 	
 	public Set<EntityPlayer> trackedPlayers = trackedPlayerMap.keySet();
 	// PaperSpigot end
+
+	/**
+	 * WindSpigot - keeps EntityPlayer#viewedEntries in step, so taking a player out of
+	 * the world visits what it sees instead of every tracked entity.
+	 */
+	private final class ViewerMap extends Reference2BooleanOpenHashMap<EntityPlayer> {
+		@Override
+		public boolean put(EntityPlayer viewer, boolean first) {
+			boolean old = super.put(viewer, first);
+			viewer.startedViewing(EntityTrackerEntry.this);
+			return old;
+		}
+
+		@Override
+		public boolean removeBoolean(Object viewer) {
+			boolean old = super.removeBoolean(viewer);
+			if (viewer instanceof EntityPlayer) {
+				((EntityPlayer) viewer).stoppedViewing(EntityTrackerEntry.this);
+			}
+			return old;
+		}
+
+		@Override
+		public void clear() {
+			for (EntityPlayer viewer : this.keySet()) {
+				viewer.stoppedViewing(EntityTrackerEntry.this);
+			}
+			super.clear();
+		}
+	}
+
+	boolean belongsTo(EntityTracker entityTracker) {
+		return this.entityTracker == entityTracker;
+	}
 
 	private List<EntityPlayer> toRemove = new ArrayList<>();
 	private EntityTracker entityTracker;
@@ -616,6 +650,7 @@ public class EntityTrackerEntry {
 
 			entityplayer.d(this.tracker);
 		}
+		this.trackedPlayers.clear(); // WindSpigot - this entry is done
 
 	}
 
@@ -645,7 +680,7 @@ public class EntityTrackerEntry {
 					return; // WindSpigot - no new spawns for a client that is not keeping up; added once it catches up
 				}
 				if (!isPlayerEntityTracked && (this.e(entityplayer) || this.tracker.attachedToPlayer)) {
-					if (this.tracker instanceof EntityPlayer && withinNoTrack()) {
+					if (this.tracker instanceof EntityPlayer && (withinNoTrack() || ((EntityPlayer) this.tracker).tabListPending)) {
 						return;
 					}
 					// CraftBukkit start - respect vanish API
@@ -661,6 +696,11 @@ public class EntityTrackerEntry {
 
 					this.trackedPlayerMap.put(entityplayer, true); // PaperBukkit // FalchusSpigot - after null check
 
+					if (WindSpigotConfig.tabListNearby && this.tracker instanceof EntityPlayer) {
+						// the client needs the tab list entry before the spawn (it holds name and skin)
+						queuePacket(entityplayer, new PacketPlayOutPlayerInfo(
+								PacketPlayOutPlayerInfo.EnumPlayerInfoAction.ADD_PLAYER, (EntityPlayer) this.tracker), trackerThread, immediate, queue);
+					}
 					queuePacket(entityplayer, packet, trackerThread, immediate, queue);
 					if (!this.tracker.getDataWatcher().d()) {
 						queuePacket(entityplayer, new PacketPlayOutEntityMetadata(this.tracker.getId(),

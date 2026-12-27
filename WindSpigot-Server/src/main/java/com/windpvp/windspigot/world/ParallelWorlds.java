@@ -77,6 +77,33 @@ public final class ParallelWorlds {
 		return true;
 	}
 
+	/**
+	 * Runs body(0..count-1) on the worker pool with everything that reaches outside a
+	 * region put off until all are done. See {@link RegionTicker}. Main thread only.
+	 */
+	static void runRegions(int count, java.util.function.IntConsumer body) {
+		TickPhases.mark(TickPhases.OTHER);
+		active = true;
+		try {
+			WorkerPool.get().run(count, 1, body);
+		} finally {
+			active = false;
+		}
+		runDeferred();
+		TickPhases.mark(TickPhases.PARALLEL);
+	}
+
+	private static void runDeferred() {
+		Runnable task;
+		while ((task = deferred.poll()) != null) {
+			try {
+				task.run();
+			} catch (Throwable t) {
+				t.printStackTrace();
+			}
+		}
+	}
+
 	/** Ticks every world. Returns false, having done nothing, if it should be done one by one. */
 	static boolean tick(List<WorldServer> worlds) {
 		if (!WindSpigotConfig.parallelWorlds || worlds.size() < 2 || WorkerPool.get().parallelism() < 2
@@ -117,14 +144,7 @@ public final class ParallelWorlds {
 		} finally {
 			active = false;
 		}
-		Runnable task;
-		while ((task = deferred.poll()) != null) {
-			try {
-				task.run();
-			} catch (Throwable t) {
-				t.printStackTrace();
-			}
-		}
+		runDeferred();
 		TickPhases.mark(TickPhases.PARALLEL);
 		for (Throwable t : failures) {
 			if (t instanceof RuntimeException) {

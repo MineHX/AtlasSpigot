@@ -492,6 +492,10 @@ public final class SimplePluginManager implements PluginManager {
 			}
 			fireEvent(event);
 		} else {
+			// WindSpigot - nobody listens: no lock, which player regions would all wait for
+			if (event.getHandlers().getRegisteredListeners().length == 0) {
+				return;
+			}
 			synchronized (this) {
 				fireEvent(event);
 			}

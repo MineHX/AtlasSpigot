@@ -331,6 +331,13 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 
 	@Override
 	public void everyoneSleeping() {
+		this.sleepersChanged = true; // WindSpigot - counted once per tick, not on every join, death and respawn
+	}
+
+	private boolean sleepersChanged;
+
+	private void countSleepers() {
+		this.sleepersChanged = false;
 		this.O = false;
 		if (!this.players.isEmpty()) {
 			int i = 0;
@@ -384,6 +391,9 @@ public class WorldServer extends World /*implements IAsyncTaskHandler*/ { // Pan
 	}
 
 	public boolean everyoneDeeplySleeping() {
+		if (this.sleepersChanged) {
+			this.countSleepers(); // WindSpigot
+		}
 		// PaperBin start - WorldServer#everyoneDeeplySleeping optimization
 		if (this.players.isEmpty() || this.isClientSide || !this.O) {
 			return false;

@@ -210,6 +210,7 @@ public class ServerConnection {
 			}
 
 		}
+		this.server.getPlayerList().flushTabAdditions(); // WindSpigot
 		this.server.getPlayerList().flushTabRemovals(); // WindSpigot
 	}
 
