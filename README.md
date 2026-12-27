@@ -25,6 +25,15 @@ See the **[releases](https://github.com/burnet01/AtlasSpigot/releases)** tab for
 ```
 Gradle also needs the `https://repo.hpfxd.com/releases` repository, for the BungeeCord chat library.
 
+## Performance
+| Test | TPS | Median tick |
+|---|---:|---:|
+| 5,000 players, all fighting | 20 | 16.4 ms |
+| 10,000 players walking | 19.3 to 20 | 22.7 to 25.2 ms |
+| 10,000 players, all fighting | 16.3 | 30.0 ms |
+
+Simulated players, with the server and all the clients sharing one laptop. See **[Performance](docs/PERFORMANCE.md)** for the full results, the settings we used and what it can't do yet.
+
 ## FAQ
 
 #### What combat mechanics are improved on?
